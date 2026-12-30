@@ -1,0 +1,6 @@
+{
+  "name": "Liga Regional App",
+  "description": "Acompanhe jogos, classificação, artilharia, melhores goleiros, cartões e clubes dos campeonatos de futebol amador e regional.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
