@@ -4,7 +4,17 @@ export type HighlightSubTab = 'artilharia' | 'goleiros' | 'craques';
 
 export type ChampionshipFilter = string; // 'todos' or championship id
 
-export type PlayerPosition = 'Goleiro' | 'Zagueiro' | 'Lateral' | 'Volante' | 'Meia' | 'Atacante' | 'Fixo' | 'Ala' | 'Pivô';
+export type PlayerPosition =
+  | 'Goleiro'
+  | 'Zagueiro'
+  | 'Lateral'
+  | 'Volante'
+  | 'Meia'
+  | 'Atacante'
+  | 'Fixo'
+  | 'Ala'
+  | 'Pivô'
+  | string;
 
 export type CrestPattern = 'stripes' | 'sash' | 'halves' | 'chevron' | 'cross' | 'solid';
 
@@ -13,6 +23,8 @@ export interface Championship {
   name: string;
   shortName: string;
   season: string;
+  location?: string;
+  status?: string;
   modality: 'Campo' | 'Futsal' | 'Veteranos';
   g4Count: number;
   z2Count: number;
@@ -31,6 +43,8 @@ export interface Team {
   name: string;
   shortName: string;
   abbreviation: string;
+  group?: string;
+  crestUrl?: string;
   neighborhood: string;
   city: string;
   foundedYear: number;
@@ -38,6 +52,7 @@ export interface Team {
   president?: string;
   homeVenue: string;
   homeAddress: string;
+  mapUrl?: string;
   primaryColor: string;
   secondaryColor: string;
   accentColor: string;
@@ -45,12 +60,25 @@ export interface Team {
   championshipIds: string[];
   history: string;
   titles: string[];
+  tournaments?: string[];
   socials: TeamSocials;
+}
+
+export interface RosterPlayer {
+  id: string;
+  teamId: string;
+  teamName: string;
+  squadGroup?: string;
+  shirtNumber: number;
+  name: string;
+  position: PlayerPosition;
 }
 
 export interface Player {
   id: string;
   teamId: string;
+  teamName?: string;
+  squadGroup?: string;
   championshipIds: string[];
   name: string;
   nickname: string;
@@ -63,8 +91,9 @@ export interface Player {
   goalsConceded?: number;
   yellowCards: number;
   redCards: number;
-  motmAwards: number; // Craque da rodada
-  rating: number; // Média editorial 0-10
+  motmAwards: number;
+  craqueName?: string;
+  rating: number;
   avatarTone: string;
 }
 
@@ -85,8 +114,8 @@ export interface Match {
   championshipId: string;
   round: number;
   roundLabel?: string;
-  date: string; // YYYY-MM-DD
-  time: string; // HH:mm
+  date: string;
+  time: string;
   venue: string;
   address: string;
   homeTeamId: string;
@@ -94,6 +123,8 @@ export interface Match {
   homeScore: number | null;
   awayScore: number | null;
   status: MatchStatus;
+  youtubeUrl?: string;
+  mapUrl?: string;
   referee?: string;
   mvpPlayerName?: string;
   events: MatchEvent[];
@@ -114,7 +145,22 @@ export interface StandingRow {
   form: ('V' | 'E' | 'D')[];
 }
 
-export type DisciplineStatus = 'regular' | 'pendurado' | 'suspenso';
+export type DisciplineStatus = 'regular' | 'advertido' | 'pendurado' | 'suspenso';
+
+export interface DisciplineSheetRecord {
+  id: string;
+  championshipId: string;
+  playerName: string;
+  teamId: string;
+  teamName: string;
+  squadGroup?: string;
+  position?: string;
+  shirtNumber?: number;
+  yellowCards: number;
+  redCards: number;
+  statusLabel: string;
+  statusKey: DisciplineStatus;
+}
 
 export interface DisciplineRecord {
   player: Player;
@@ -127,18 +173,43 @@ export interface DisciplineRecord {
 
 export interface Sponsor {
   id: string;
+  championshipId?: string;
   name: string;
   category: string;
+  logoUrl?: string;
+  instagramUrl?: string;
+  whatsappUrl?: string;
+  websiteUrl?: string;
+  status?: string;
 }
+
+export interface ContactCallout {
+  id: string;
+  type: string;
+  title: string;
+  description: string;
+  responsibleName?: string;
+  whatsappLabel?: string;
+  whatsappUrl?: string;
+  instagramUrl?: string;
+  buttonText: string;
+  active: boolean;
+}
+
+export type DataSourceStatus = 'sheets' | 'unconfigured' | 'error';
 
 export interface LeagueData {
   championships: Championship[];
   teams: Team[];
+  roster: RosterPlayer[];
   players: Player[];
+  discipline: DisciplineSheetRecord[];
   matches: Match[];
   sponsors: Sponsor[];
+  contactCallouts: ContactCallout[];
   manualStandings?: StandingOverride[];
-  dataSource: 'mock' | 'sheets';
+  dataSource: DataSourceStatus;
+  errorMessage?: string;
   lastUpdated: string;
 }
 

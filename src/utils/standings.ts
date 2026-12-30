@@ -70,10 +70,38 @@ export function calculateStandings(
     });
   });
 
+  const teamMapAll = new Map(teams.map((t) => [t.id, t]));
   const finishedMatches = matches
     .filter((m) => m.status === 'encerrado' && (isAll || m.championshipId === championshipId))
     .filter((m) => m.homeScore !== null && m.awayScore !== null)
     .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
+
+  // Ensure any team that actually played in this championship appears in the standings table
+  matches
+    .filter((m) => isAll || m.championshipId === championshipId)
+    .forEach((m) => {
+      [m.homeTeamId, m.awayTeamId].forEach((tid) => {
+        if (!table.has(tid)) {
+          const team = teamMapAll.get(tid);
+          if (team) {
+            table.set(tid, {
+              position: 0,
+              team,
+              championshipId,
+              points: 0,
+              played: 0,
+              wins: 0,
+              draws: 0,
+              losses: 0,
+              goalsFor: 0,
+              goalsAgainst: 0,
+              goalDiff: 0,
+              form: [],
+            });
+          }
+        }
+      });
+    });
 
   finishedMatches.forEach((m) => {
     const home = table.get(m.homeTeamId);
@@ -126,6 +154,46 @@ export function calculateStandings(
     position: index + 1,
     form: row.form.slice(-5),
   }));
+}
+
+export interface StandingGroup {
+  groupKey: string;
+  groupLabel: string;
+  rows: StandingRow[];
+}
+
+export function calculateStandingsByGroup(
+  teams: Team[],
+  matches: Match[],
+  championshipId: string,
+  manualOverrides?: StandingOverride[]
+): StandingGroup[] {
+  const allRows = calculateStandings(teams, matches, championshipId, manualOverrides);
+  const hasAnyGroup = allRows.some((r) => Boolean(r.team.group && r.team.group.trim()));
+
+  if (!hasAnyGroup) {
+    return [{groupKey: 'geral', groupLabel: 'Classificação Geral', rows: allRows}];
+  }
+
+  const map = new Map<string, StandingRow[]>();
+  allRows.forEach((row) => {
+    const key = row.team.group?.trim().toUpperCase() || 'OUTROS';
+    const list = map.get(key) ?? [];
+    list.push(row);
+    map.set(key, list);
+  });
+
+  const keys = Array.from(map.keys()).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  return keys.map((key) => {
+    const groupRows = (map.get(key) ?? [])
+      .sort(compareStandingRows)
+      .map((r, idx) => ({...r, position: idx + 1}));
+    return {
+      groupKey: key,
+      groupLabel: key === 'OUTROS' ? 'Demais Equipes' : `Grupo ${key}`,
+      rows: groupRows,
+    };
+  });
 }
 
 function compareStandingRows(a: StandingRow, b: StandingRow): number {
@@ -193,7 +261,8 @@ export function buildDisciplineRecords(
       const order: Record<DisciplineStatus, number> = {
         suspenso: 0,
         pendurado: 1,
-        regular: 2,
+        advertido: 2,
+        regular: 3,
       };
       if (order[a.status] !== order[b.status]) return order[a.status] - order[b.status];
       if (b.redCards !== a.redCards) return b.redCards - a.redCards;
@@ -203,12 +272,12 @@ export function buildDisciplineRecords(
 }
 
 export function formatDatePtBR(isoDate: string): string {
-  if (!isoDate) return '';
-  const parts = isoDate.split('-');
-  if (parts.length !== 3) return isoDate;
-  const [year, month, day] = parts.map(Number);
+  const v = isoDate.trim();
+  if (!v) return '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  const [year, month, day] = v.split('-').map(Number);
   const d = new Date(year, month - 1, day);
-  if (Number.isNaN(d.getTime())) return isoDate;
+  if (Number.isNaN(d.getTime())) return v;
   return new Intl.DateTimeFormat('pt-BR', {
     weekday: 'short',
     day: '2-digit',
@@ -219,12 +288,12 @@ export function formatDatePtBR(isoDate: string): string {
 }
 
 export function formatFullDatePtBR(isoDate: string): string {
-  if (!isoDate) return '';
-  const parts = isoDate.split('-');
-  if (parts.length !== 3) return isoDate;
-  const [year, month, day] = parts.map(Number);
+  const v = isoDate.trim();
+  if (!v) return '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  const [year, month, day] = v.split('-').map(Number);
   const d = new Date(year, month - 1, day);
-  if (Number.isNaN(d.getTime())) return isoDate;
+  if (Number.isNaN(d.getTime())) return v;
   return new Intl.DateTimeFormat('pt-BR', {
     day: '2-digit',
     month: 'long',

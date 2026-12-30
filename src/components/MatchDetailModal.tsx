@@ -1,4 +1,4 @@
-import {Award, Calendar, Clock, ExternalLink, MapPin, UserCheck, X} from 'lucide-react';
+import {Award, Calendar, Clock, ExternalLink, MapPin, PlayCircle, UserCheck, X} from 'lucide-react';
 import type {Championship, Match, Team} from '../types';
 import {formatFullDatePtBR, getGoogleMapsUrl} from '../utils/standings';
 import {TeamCrest} from './TeamCrest';
@@ -20,9 +20,31 @@ export function MatchDetailModal({
 }: MatchDetailModalProps) {
   if (!match) return null;
 
-  const homeTeam = teamsMap.get(match.homeTeamId);
-  const awayTeam = teamsMap.get(match.awayTeamId);
-  if (!homeTeam || !awayTeam) return null;
+  const fallbackTeam = (id: string): Team => ({
+    id,
+    name: id || 'A Definir',
+    shortName: id || 'A Definir',
+    abbreviation: (id || 'TBD').toLowerCase().includes('definir') ? 'TBD' : (id || 'TM').slice(0, 3).toUpperCase(),
+    neighborhood: '',
+    city: '',
+    foundedYear: 0,
+    coach: '',
+    homeVenue: '',
+    homeAddress: '',
+    primaryColor: '#182945',
+    secondaryColor: '#FFFFFF',
+    accentColor: '#14BE61',
+    crestPattern: 'solid',
+    championshipIds: [],
+    history: '',
+    titles: [],
+    socials: {},
+  });
+
+  const homeTeam = teamsMap.get(match.homeTeamId) ?? fallbackTeam(match.homeTeamId);
+  const awayTeam = teamsMap.get(match.awayTeamId) ?? fallbackTeam(match.awayTeamId);
+  const homeIsReal = teamsMap.has(match.homeTeamId);
+  const awayIsReal = teamsMap.has(match.awayTeamId);
 
   const sortedEvents = [...match.events].sort((a, b) => a.minute - b.minute);
   const goals = sortedEvents.filter(
@@ -68,14 +90,22 @@ export function MatchDetailModal({
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 mt-4">
             <button
               type="button"
+              disabled={!homeIsReal}
               onClick={() => {
+                if (!homeIsReal) return;
                 onClose();
                 onSelectTeam(homeTeam.id);
               }}
-              className="flex flex-col items-center gap-2 group cursor-pointer"
+              className={`flex flex-col items-center gap-2 group ${
+                homeIsReal ? 'cursor-pointer' : 'cursor-default'
+              }`}
             >
               <TeamCrest team={homeTeam} size="lg" />
-              <span className="font-display text-lg font-bold leading-tight text-center group-hover:text-[#14BE61] transition-colors">
+              <span
+                className={`font-display text-lg font-bold leading-tight text-center transition-colors ${
+                  homeIsReal ? 'group-hover:text-[#14BE61]' : 'text-white/85'
+                }`}
+              >
                 {homeTeam.shortName}
               </span>
             </button>
@@ -83,27 +113,37 @@ export function MatchDetailModal({
             <div className="flex flex-col items-center px-2">
               <div
                 id="match-detail-title"
-                className="font-mono text-4xl font-semibold tracking-tight tabular-nums leading-none"
+                className={`font-mono font-semibold tracking-tight tabular-nums leading-none ${
+                  match.status === 'encerrado' || match.time ? 'text-4xl' : 'text-xl'
+                }`}
               >
                 {match.status === 'encerrado'
                   ? `${match.homeScore ?? 0}–${match.awayScore ?? 0}`
-                  : match.time}
+                  : match.time || 'VS'}
               </div>
               <span className="text-[11px] font-semibold text-[#14BE61] mt-1.5">
-                {match.status === 'encerrado' ? 'Encerrado' : 'Agendado'}
+                {match.status === 'encerrado' ? 'Finalizado' : 'Agendado'}
               </span>
             </div>
 
             <button
               type="button"
+              disabled={!awayIsReal}
               onClick={() => {
+                if (!awayIsReal) return;
                 onClose();
                 onSelectTeam(awayTeam.id);
               }}
-              className="flex flex-col items-center gap-2 group cursor-pointer"
+              className={`flex flex-col items-center gap-2 group ${
+                awayIsReal ? 'cursor-pointer' : 'cursor-default'
+              }`}
             >
               <TeamCrest team={awayTeam} size="lg" />
-              <span className="font-display text-lg font-bold leading-tight text-center group-hover:text-[#14BE61] transition-colors">
+              <span
+                className={`font-display text-lg font-bold leading-tight text-center transition-colors ${
+                  awayIsReal ? 'group-hover:text-[#14BE61]' : 'text-white/85'
+                }`}
+              >
                 {awayTeam.shortName}
               </span>
             </button>
@@ -116,10 +156,14 @@ export function MatchDetailModal({
           <div className="space-y-2.5 text-sm text-slate-700 pb-4 border-b border-slate-100">
             <div className="flex items-center gap-2.5">
               <Calendar className="w-4 h-4 text-[#0B8040] shrink-0" />
-              <span>{formatFullDatePtBR(match.date)}</span>
-              <span aria-hidden="true" className="text-slate-300">·</span>
-              <Clock className="w-4 h-4 text-[#0B8040] shrink-0" />
-              <span className="font-mono tabular-nums">{match.time}</span>
+              <span>{formatFullDatePtBR(match.date) || 'A definir'}</span>
+              {match.time && (
+                <>
+                  <span aria-hidden="true" className="text-slate-300">·</span>
+                  <Clock className="w-4 h-4 text-[#0B8040] shrink-0" />
+                  <span className="font-mono tabular-nums">{match.time}</span>
+                </>
+              )}
             </div>
             <div className="flex items-start gap-2.5">
               <MapPin className="w-4 h-4 text-[#0B8040] shrink-0 mt-0.5" />
@@ -241,12 +285,23 @@ export function MatchDetailModal({
         </div>
 
         {/* Bottom action */}
-        <div className="p-4 border-t border-slate-100 bg-slate-50 shrink-0">
+        <div className="p-4 border-t border-slate-100 bg-slate-50 shrink-0 flex flex-col sm:flex-row gap-2.5">
+          {match.youtubeUrl && (
+            <a
+              href={match.youtubeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+            >
+              <PlayCircle className="w-4 h-4" />
+              Assistir no YouTube
+            </a>
+          )}
           <a
-            href={getGoogleMapsUrl(match.venue, match.address)}
+            href={match.mapUrl || getGoogleMapsUrl(match.venue, match.address)}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#0C142A] hover:bg-[#182945] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+            className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl bg-[#0C142A] hover:bg-[#182945] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
           >
             <MapPin className="w-4 h-4 text-[#14BE61]" />
             Ver no Mapa

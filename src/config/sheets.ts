@@ -1,71 +1,63 @@
 import type {
   Championship,
+  ContactCallout,
+  DisciplineSheetRecord,
+  DisciplineStatus,
   LeagueData,
   Match,
-  MatchEvent,
   Player,
   PlayerPosition,
+  RosterPlayer,
   Sponsor,
-  StandingOverride,
   Team,
 } from '../types';
-import {
-  FUTSAL_BANNER_URL,
-  MOCK_CHAMPIONSHIPS,
-  MOCK_MATCHES,
-  MOCK_PLAYERS,
-  MOCK_SPONSORS,
-  MOCK_TEAMS,
-  PITCH_BANNER_URL,
-} from '../data/mockData';
+import {FUTSAL_BANNER_URL, PITCH_BANNER_URL} from '../data/mockData';
 
 /**
  * =========================================================================
- * CONFIGURAÇÃO DO GOOGLE PLANILHAS (PUBLICAR NA WEB > CSV)
+ * CONEXÃO DIRETA COM O GOOGLE PLANILHAS (ID ÚNICO, SEM CACHE)
  * =========================================================================
- *
- * Para conectar os dados ao vivo da sua liga sem precisar de servidor:
- * 1. No Google Planilhas, crie abas para:
- *    - campeonatos
- *    - times
- *    - jogadores
- *    - jogos
- *    - eventos (gols e cartões de cada jogo)
- *    - classificacao (opcional — se vazio, é calculada pelos jogos encerrados)
- *    - patrocinadores (opcional)
- *
- * 2. Vá em: Arquivo > Compartilhar > Publicar na Web
- *    - Escolha a aba desejada
- *    - Selecione o formato: "Valores separados por vírgula (.csv)"
- *    - Clique em "Publicar" e cole o link abaixo.
- *
- * IMPORTANTE: Enquanto os links abaixo estiverem vazios (""), o aplicativo
- * exibirá automaticamente os dados de demonstração realistas da região.
+ * Lê diretamente cada aba (Campeonatos, Times, Jogos e Estatisticas) via
+ * Google Visualization CSV endpoint com timestamp para evitar cache.
  */
-export const GOOGLE_SHEETS_CSV_URLS = {
-  campeonatos: '',
-  times: '',
-  jogadores: '',
-  jogos: '',
-  eventos: '',
-  classificacao: '',
-  patrocinadores: '',
+export const GOOGLE_SPREADSHEET_ID = '1JQB9yFlnBe5tcQsADl9ynDjvrPZ424L_T3wr7EuPsVI';
+
+export const GOOGLE_SHEET_TABS = {
+  campeonatos: ['Campeonatos', ' Campeonatos', 'Campeonatos '],
+  times: ['Times', ' Times', 'Times '],
+  elencos: ['Elencos', ' Elencos', 'Elencos ', 'Elenco', ' Elenco'],
+  jogos: ['Jogos', ' Jogos', 'Jogos '],
+  estatisticas: ['Estatisticas', 'Estatísticas', ' Estatisticas', 'Estatisticas '],
+  disciplina: ['Disciplina', ' Disciplina', 'Disciplina '],
+  patrocinadores: ['Patrocinadores', ' Patrocinadores', 'Patrocinadores '],
+  contatosTransmissao: [
+    'Contatos_Transmissao',
+    ' Contatos_Transmissao',
+    'Contatos_Transmissao ',
+  ],
 } as const;
 
+export function buildSheetCsvUrl(sheetName: string): string {
+  return `https://docs.google.com/spreadsheets/d/${GOOGLE_SPREADSHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}&t=${Date.now()}`;
+}
+
 export const SHEET_SYNC_CONFIG = {
-  /** Tempo máximo de espera por aba antes de cair para os dados locais (ms) */
-  timeoutMs: 7000,
-  /** Ativa cache local da última leitura bem-sucedida para uso offline */
-  enableOfflineCache: true,
-  cacheKey: 'liga_regional_sheets_cache_v1',
+  timeoutMs: 12000,
 };
 
+function normalizeKey(raw: string): string {
+  return raw
+    .replace(/^\uFEFF/, '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+}
+
 /**
- * Parser CSV compatível com RFC-4180:
- * - Remove BOM UTF-8 exportado pelo Google Planilhas
- * - Respeita vírgulas dentro de aspas duplas ("Rua A, 123")
- * - Respeita aspas escapadas ("")
- * - Aceita quebras de linha CRLF (\r\n) e LF (\n)
+ * Parser CSV compatível com RFC-4180 com .trim() em todas as células.
  */
 export function parseCSV(text: string): Record<string, string>[] {
   const clean = text.replace(/^\uFEFF/, '').trim();
@@ -118,291 +110,695 @@ export function parseCSV(text: string): Record<string, string>[] {
 
   if (rows.length < 2) return [];
 
-  const headers = rows[0].map((h) => h.trim().toLowerCase());
+  const headers = rows[0].map((h) => normalizeKey(h));
   return rows.slice(1).map((cols) => {
     const record: Record<string, string> = {};
     headers.forEach((h, idx) => {
-      if (h) record[h] = cols[idx] ?? '';
+      if (h) record[h] = (cols[idx] ?? '').trim();
     });
     return record;
   });
 }
 
-function toNum(val: string | undefined, fallback = 0): number {
-  if (!val) return fallback;
-  const parsed = Number(val.replace(',', '.'));
+function cell(row: Record<string, string>, key: string): string {
+  return (row[key] ?? '').trim();
+}
+
+function toNum(val: string, fallback = 0): number {
+  const clean = val.trim();
+  if (!clean) return fallback;
+  const parsed = Number(clean.replace(',', '.'));
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-function splitList(val: string | undefined): string[] {
-  if (!val) return [];
-  return val
-    .split(/[;|]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+function toOptionalNum(val: string): number | null {
+  const clean = val.trim();
+  if (clean === '') return null;
+  const parsed = Number(clean.replace(',', '.'));
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
-async function fetchSheetRows(url: string): Promise<Record<string, string>[]> {
+function slugify(val: string): string {
+  return val
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+function makeInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'TM';
+  if (parts.length === 1) return parts[0].slice(0, 3).toUpperCase();
+  return parts
+    .slice(0, 3)
+    .map((p) => p[0])
+    .join('')
+    .toUpperCase();
+}
+
+/**
+ * Converte data_hora ("DD/MM/YYYY HH:mm", "YYYY-MM-DD HH:mm", etc.) em {date, time}.
+ */
+function parseDateTime(raw: string): {date: string; time: string} {
+  const v = raw.trim();
+  if (!v) return {date: '', time: ''};
+
+  const parts = v.split(/\s+/);
+  const datePart = (parts[0] ?? '').trim();
+  const timePart = (parts[1] ?? '').trim().slice(0, 5);
+
+  const br = datePart.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (br) {
+    return {
+      date: `${br[3]}-${br[2].padStart(2, '0')}-${br[1].padStart(2, '0')}`,
+      time: timePart,
+    };
+  }
+
+  // Preserva textos como "A Definir" sem truncar no primeiro espaço
+  if (/^\d{4}-\d{2}-\d{2}$/.test(datePart)) {
+    return {date: datePart, time: timePart};
+  }
+
+  return {date: v, time: ''};
+}
+
+function isSafeHttpUrl(url: string): string | undefined {
+  const trimmed = url.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Normaliza URLs de escudo (incluindo links de compartilhamento do Google Drive).
+ */
+function normalizeCrestUrl(rawUrl: string): string | undefined {
+  const safe = isSafeHttpUrl(rawUrl);
+  if (!safe) return undefined;
+
+  const driveFileMatch = safe.match(/drive\.google\.com\/file\/d\/([^/]+)/i);
+  if (driveFileMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${driveFileMatch[1]}&sz=w256`;
+  }
+
+  const driveOpenMatch = safe.match(/drive\.google\.com\/open\?id=([^&]+)/i);
+  if (driveOpenMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${driveOpenMatch[1]}&sz=w256`;
+  }
+
+  return safe;
+}
+
+async function fetchSheetRowsSingle(sheetName: string): Promise<Record<string, string>[]> {
+  const url = buildSheetCsvUrl(sheetName);
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), SHEET_SYNC_CONFIG.timeoutMs);
   try {
-    const response = await fetch(url, {signal: controller.signal, cache: 'no-store'});
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const response = await fetch(url, {
+      signal: controller.signal,
+      cache: 'no-store',
+    });
+    if (!response.ok) {
+      throw new Error(`Erro HTTP ${response.status} ao carregar a aba ${sheetName.trim()}`);
+    }
     const csv = await response.text();
+    if (/^\s*<!doctype|^\s*<html/i.test(csv)) {
+      throw new Error(
+        `A aba "${sheetName.trim()}" retornou HTML em vez de CSV. Verifique se a planilha está compartilhada como "Qualquer pessoa com o link pode ver".`
+      );
+    }
     return parseCSV(csv);
   } finally {
     window.clearTimeout(timer);
   }
 }
 
-export function hasConfiguredSheets(): boolean {
-  return Object.values(GOOGLE_SHEETS_CSV_URLS).some((url) => url.trim().length > 0);
+async function fetchSheetRows(candidates: readonly string[]): Promise<Record<string, string>[]> {
+  let lastError: unknown = null;
+  for (const name of candidates) {
+    try {
+      const rows = await fetchSheetRowsSingle(name);
+      if (rows.length > 0) return rows;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  if (lastError) throw lastError;
+  return [];
 }
 
+export function hasConfiguredSheets(): boolean {
+  return GOOGLE_SPREADSHEET_ID.trim().length > 0;
+}
+
+/**
+ * 1. Aba Campeonatos
+ * Colunas exatas: id_campeonato,nome,ano,local,status
+ */
 function mapChampionships(rows: Record<string, string>[]): Championship[] {
   return rows
-    .filter((r) => r.id && r.nome)
-    .map((r) => {
-      const modalityRaw = (r.modalidade || 'Campo').toLowerCase();
-      const modality: Championship['modality'] = modalityRaw.includes('futsal')
+    .map((r, idx): Championship | null => {
+      const id = cell(r, 'id_campeonato') || `camp-${idx + 1}`;
+      const name = cell(r, 'nome');
+      if (!name) return null;
+
+      const year = cell(r, 'ano') || String(new Date().getFullYear());
+      const location = cell(r, 'local');
+      const status = cell(r, 'status');
+
+      const nameLower = name.toLowerCase();
+      const modality: Championship['modality'] = nameLower.includes('futsal')
         ? 'Futsal'
-        : modalityRaw.includes('vet')
+        : nameLower.includes('veteran') || nameLower.includes('40+')
           ? 'Veteranos'
           : 'Campo';
+
+      const descParts = [location, status].filter(Boolean);
+
       return {
-        id: r.id,
-        name: r.nome,
-        shortName: r.nome_curto || r.nome,
-        season: r.temporada || '2026',
+        id,
+        name,
+        shortName: name,
+        season: year,
+        location: location || undefined,
+        status: status || undefined,
         modality,
-        g4Count: toNum(r.g4, 4),
-        z2Count: toNum(r.z2, 2),
+        g4Count: 4,
+        z2Count: 2,
         bannerImage: modality === 'Futsal' ? FUTSAL_BANNER_URL : PITCH_BANNER_URL,
-        description: r.descricao || '',
+        description: descParts.join(' · '),
       };
-    });
+    })
+    .filter((c): c is Championship => c !== null);
 }
 
+function splitListCell(raw: string): string[] {
+  const clean = raw.trim();
+  if (!clean) return [];
+  return clean
+    .split(/[\r\n;|]+|,\s+(?=[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ])/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+/**
+ * 2. Aba Times
+ * Colunas: id_time,id_campeonato,nome,grupo,cidade_comunidade,url_escudo,tecnico,titulos,torneios,historia_do_clube
+ */
 function mapTeams(rows: Record<string, string>[]): Team[] {
   return rows
-    .filter((r) => r.id && r.nome)
-    .map((r) => ({
-      id: r.id,
-      name: r.nome,
-      shortName: r.nome_curto || r.nome,
-      abbreviation: (r.sigla || r.nome.slice(0, 3)).toUpperCase(),
-      neighborhood: r.bairro || '',
-      city: r.cidade || '',
-      foundedYear: toNum(r.fundacao, 2000),
-      coach: r.tecnico || 'A definir',
-      president: r.presidente || undefined,
-      homeVenue: r.campo || r.estadio || '',
-      homeAddress: r.endereco || '',
-      primaryColor: r.cor_primaria || '#064E3B',
-      secondaryColor: r.cor_secundaria || '#FFFFFF',
-      accentColor: r.cor_destaque || '#F59E0B',
-      crestPattern: (['stripes', 'sash', 'halves', 'chevron', 'cross', 'solid'].includes(r.padrao_escudo)
-        ? r.padrao_escudo
-        : 'stripes') as Team['crestPattern'],
-      championshipIds: splitList(r.campeonatos),
-      history: r.historia || 'Clube participante dos campeonatos da Central Ibiapaba Esportes TV.',
-      titles: splitList(r.titulos),
-      socials: {
-        instagram: r.instagram || undefined,
-        whatsapp: r.whatsapp || undefined,
-        facebook: r.facebook || undefined,
-      },
-    }));
-}
+    .map((r, idx): Team | null => {
+      const name = cell(r, 'nome');
+      const id = cell(r, 'id_time') || (name ? slugify(name) : `time-${idx + 1}`);
+      if (!name) return null;
 
-function mapPlayers(rows: Record<string, string>[]): Player[] {
-  return rows
-    .filter((r) => r.id && r.nome && r.time_id)
-    .map((r) => ({
-      id: r.id,
-      teamId: r.time_id,
-      championshipIds: splitList(r.campeonatos),
-      name: r.nome,
-      nickname: r.apelido || r.nome.split(' ')[0],
-      position: (r.posicao || 'Atacante') as PlayerPosition,
-      shirtNumber: toNum(r.numero, 0),
-      age: toNum(r.idade, 25),
-      gamesPlayed: toNum(r.jogos, 0),
-      goals: toNum(r.gols, 0),
-      assists: toNum(r.assistencias, 0),
-      goalsConceded: r.gols_sofridos ? toNum(r.gols_sofridos, 0) : undefined,
-      yellowCards: toNum(r.amarelos, 0),
-      redCards: toNum(r.vermelhos, 0),
-      motmAwards: toNum(r.craques, 0),
-      rating: toNum(r.nota, 7.0),
-      avatarTone: r.cor_avatar || '#064E3B',
-    }));
-}
+      const champId = cell(r, 'id_campeonato');
+      const group = cell(r, 'grupo').toUpperCase() || undefined;
+      const city = cell(r, 'cidade_comunidade');
+      const crestUrl = normalizeCrestUrl(cell(r, 'url_escudo'));
+      const mapUrl = isSafeHttpUrl(cell(r, 'link_mapa'));
+      const coach = cell(r, 'tecnico') || 'Não informado';
+      const titles = splitListCell(cell(r, 'titulos'));
+      const tournaments = splitListCell(cell(r, 'torneios'));
+      const history =
+        cell(r, 'historia_do_clube') ||
+        cell(r, 'historia') ||
+        'Clube participante dos campeonatos da Central Ibiapaba Esportes TV.';
 
-function mapMatches(
-  matchRows: Record<string, string>[],
-  eventRows: Record<string, string>[]
-): Match[] {
-  const eventsByMatch = new Map<string, MatchEvent[]>();
-  eventRows.forEach((ev, idx) => {
-    const matchId = ev.jogo_id;
-    if (!matchId) return;
-    const typeRaw = (ev.tipo || 'gol').toLowerCase();
-    const type: MatchEvent['type'] = typeRaw.includes('vermelh')
-      ? 'vermelho'
-      : typeRaw.includes('amarel')
-        ? 'amarelo'
-        : typeRaw.includes('penalt')
-          ? 'penalti'
-          : typeRaw.includes('contra')
-            ? 'gol_contra'
-            : 'gol';
-    const list = eventsByMatch.get(matchId) ?? [];
-    list.push({
-      id: ev.id || `ev-${matchId}-${idx}`,
-      minute: toNum(ev.minuto, 0),
-      type,
-      teamId: ev.time_id || '',
-      playerId: ev.jogador_id || undefined,
-      playerName: ev.jogador_nome || 'Atleta',
-      detail: ev.detalhe || undefined,
-    });
-    eventsByMatch.set(matchId, list);
-  });
-
-  return matchRows
-    .filter((r) => r.id && r.mandante_id && r.visitante_id)
-    .map((r) => {
-      const statusRaw = (r.status || 'agendado').toLowerCase();
-      const status: Match['status'] =
-        statusRaw === 'encerrado' || statusRaw === 'finalizado' ? 'encerrado' : 'agendado';
       return {
-        id: r.id,
-        championshipId: r.campeonato_id || '',
-        round: toNum(r.rodada, 1),
-        roundLabel: r.rodada_label || `Rodada ${toNum(r.rodada, 1)}`,
-        date: r.data || '',
-        time: r.hora || '15:30',
-        venue: r.campo || '',
-        address: r.endereco || '',
-        homeTeamId: r.mandante_id,
-        awayTeamId: r.visitante_id,
-        homeScore: r.placar_mandante !== '' ? toNum(r.placar_mandante, 0) : null,
-        awayScore: r.placar_visitante !== '' ? toNum(r.placar_visitante, 0) : null,
-        status,
-        referee: r.arbitro || undefined,
-        mvpPlayerName: r.craque || undefined,
-        events: (eventsByMatch.get(r.id) ?? []).sort((a, b) => a.minute - b.minute),
+        id,
+        name,
+        shortName: name,
+        abbreviation: makeInitials(name),
+        group,
+        crestUrl,
+        neighborhood: group ? `Grupo ${group}` : '',
+        city,
+        foundedYear: 0,
+        coach,
+        homeVenue: '',
+        homeAddress: city,
+        mapUrl,
+        primaryColor: '#0C142A',
+        secondaryColor: '#FFFFFF',
+        accentColor: '#14BE61',
+        crestPattern: 'solid',
+        championshipIds: champId ? [champId] : [],
+        history,
+        titles,
+        tournaments: tournaments.length > 0 ? tournaments : undefined,
+        socials: {},
+      };
+    })
+    .filter((t): t is Team => t !== null);
+}
+
+function resolveTeamId(rawRef: string, teams: Team[], championshipId?: string): string {
+  const ref = rawRef.trim();
+  if (!ref) return '';
+  const refSlug = slugify(ref);
+
+  const inChamp = championshipId
+    ? teams.filter((t) => t.championshipIds.includes(championshipId))
+    : teams;
+
+  const pool = inChamp.length > 0 ? inChamp : teams;
+  const matchesTeam = (t: Team) =>
+    t.id.toLowerCase() === ref.toLowerCase() ||
+    slugify(t.id) === refSlug ||
+    slugify(t.name) === refSlug ||
+    slugify(t.shortName) === refSlug;
+
+  const found = pool.find(matchesTeam) ?? teams.find(matchesTeam);
+
+  return found ? found.id : ref;
+}
+
+/**
+ * 2b. Aba Elencos
+ * Colunas exatas: time,quadro,numero_camisa,jogador,posicao
+ */
+function mapRoster(rows: Record<string, string>[], teams: Team[]): RosterPlayer[] {
+  return rows
+    .map((r, idx): RosterPlayer | null => {
+      const teamRaw = cell(r, 'time');
+      const name = cell(r, 'jogador');
+      if (!teamRaw || !name) return null;
+
+      const teamId = resolveTeamId(teamRaw, teams);
+      const squadGroup = cell(r, 'quadro') || undefined;
+      const shirtNumber = toNum(cell(r, 'numero_camisa'), 0);
+      const position = (cell(r, 'posicao') || 'Linha') as PlayerPosition;
+
+      return {
+        id: `el-${slugify(teamId)}-${slugify(squadGroup || 'geral')}-${shirtNumber}-${slugify(name)}-${idx + 1}`,
+        teamId,
+        teamName: teamRaw,
+        squadGroup,
+        shirtNumber,
+        name,
+        position,
+      };
+    })
+    .filter((p): p is RosterPlayer => p !== null);
+}
+
+/**
+ * 3. Aba Jogos
+ * Colunas exatas: id_jogo,id_campeonato,rodada,data_hora,local,time_casa,gols_casa,gols_fora,time_fora,status,link_youtube
+ */
+function mapMatches(rows: Record<string, string>[], teams: Team[]): Match[] {
+  return rows
+    .map((r, idx): Match | null => {
+      const homeRaw = cell(r, 'time_casa');
+      const awayRaw = cell(r, 'time_fora');
+      if (!homeRaw || !awayRaw) return null;
+
+      const championshipId = cell(r, 'id_campeonato');
+      const homeTeamId = resolveTeamId(homeRaw, teams, championshipId);
+      const awayTeamId = resolveTeamId(awayRaw, teams, championshipId);
+      const homeTeam = teams.find((t) => t.id === homeTeamId);
+
+      const statusRaw = cell(r, 'status').toLowerCase();
+      const isFinished = statusRaw === 'finalizado';
+
+      const homeScore = toOptionalNum(cell(r, 'gols_casa'));
+      const awayScore = toOptionalNum(cell(r, 'gols_fora'));
+
+      const roundRaw = cell(r, 'rodada');
+      const roundNum = toNum(roundRaw.replace(/\D/g, ''), idx + 1);
+      const roundLabel = roundRaw
+        ? /^\d+$/.test(roundRaw)
+          ? `Rodada ${roundRaw}`
+          : roundRaw
+        : `Rodada ${roundNum}`;
+
+      const {date, time} = parseDateTime(cell(r, 'data_hora'));
+      const venue = cell(r, 'local') || homeTeam?.homeVenue || '';
+      const youtubeUrl = isSafeHttpUrl(cell(r, 'link_youtube'));
+      const mapUrl = isSafeHttpUrl(cell(r, 'link_mapa'));
+
+      return {
+        id: cell(r, 'id_jogo') || `jogo-${idx + 1}`,
+        championshipId,
+        round: roundNum,
+        roundLabel,
+        date,
+        time,
+        venue,
+        address: venue || homeTeam?.city || '',
+        homeTeamId,
+        awayTeamId,
+        homeScore: isFinished ? homeScore ?? 0 : homeScore,
+        awayScore: isFinished ? awayScore ?? 0 : awayScore,
+        status: isFinished ? 'encerrado' : 'agendado',
+        youtubeUrl,
+        mapUrl,
+        events: [],
+      };
+    })
+    .filter((m): m is Match => m !== null);
+}
+
+function normalizeDisciplineStatusKey(rawLabel: string): DisciplineStatus {
+  const norm = rawLabel
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (norm.includes('suspens')) return 'suspenso';
+  if (norm.includes('pendurad')) return 'pendurado';
+  if (norm.includes('advertid')) return 'advertido';
+  return 'regular';
+}
+
+/**
+ * 4. Aba Estatísticas
+ * Colunas: id_campeonato,jogador,time,quadro,posicao,numero_camisa,gols_feitos,gols_sofridos,jogos,craque_rodada,amarelos,vermelhos
+ */
+function mapPlayers(rows: Record<string, string>[], teams: Team[]): Player[] {
+  return rows
+    .map((r, idx): Player | null => {
+      const name = cell(r, 'jogador');
+      const teamRaw = cell(r, 'time');
+      if (!name || !teamRaw) return null;
+
+      const championshipId = cell(r, 'id_campeonato');
+      const teamId = resolveTeamId(teamRaw, teams, championshipId);
+      const team = teams.find((t) => t.id === teamId);
+
+      const goalsConcededRaw = cell(r, 'gols_sofridos');
+      const squadGroup = cell(r, 'quadro') || undefined;
+      const position = (cell(r, 'posicao') || 'Linha') as PlayerPosition;
+      const shirtNumber = toNum(cell(r, 'numero_camisa'), 0);
+      const craqueRaw =
+        cell(r, 'craque_rodada') || cell(r, 'craque_da_rodada') || cell(r, 'craques');
+      const craqueNum = Number(craqueRaw.replace(',', '.'));
+      const isCraqueNumeric = craqueRaw !== '' && Number.isFinite(craqueNum);
+      const motmAwards = isCraqueNumeric ? craqueNum : craqueRaw !== '' ? 1 : 0;
+      const craqueName = !isCraqueNumeric && craqueRaw !== '' ? craqueRaw : undefined;
+
+      return {
+        id: `est-${championshipId}-${slugify(squadGroup || 'geral')}-${slugify(name)}-${idx + 1}`,
+        teamId,
+        teamName: teamRaw,
+        squadGroup,
+        championshipIds: championshipId ? [championshipId] : team?.championshipIds ?? [],
+        name,
+        nickname: name,
+        position,
+        shirtNumber,
+        age: 0,
+        gamesPlayed: toNum(cell(r, 'jogos'), 0),
+        goals: toNum(cell(r, 'gols_feitos'), 0),
+        assists: 0,
+        goalsConceded: goalsConcededRaw !== '' ? toNum(goalsConcededRaw, 0) : 0,
+        yellowCards: toNum(cell(r, 'amarelos'), 0),
+        redCards: toNum(cell(r, 'vermelhos'), 0),
+        motmAwards,
+        craqueName,
+        rating: 0,
+        avatarTone: team?.primaryColor || '#0C142A',
+      };
+    })
+    .filter((p): p is Player => p !== null);
+}
+
+function deriveDisciplineStatusFromCards(
+  yellowCards: number,
+  redCards: number
+): {statusKey: DisciplineStatus; statusLabel: string} {
+  if (redCards > 0 || yellowCards >= 3) {
+    return {statusKey: 'suspenso', statusLabel: 'Suspenso'};
+  }
+  if (yellowCards === 2) {
+    return {statusKey: 'pendurado', statusLabel: 'Pendurado'};
+  }
+  if (yellowCards === 1) {
+    return {statusKey: 'advertido', statusLabel: 'Advertido'};
+  }
+  return {statusKey: 'regular', statusLabel: 'Regular'};
+}
+
+function deriveDisciplineFromStats(players: Player[]): DisciplineSheetRecord[] {
+  return players
+    .filter((p) => p.yellowCards > 0 || p.redCards > 0)
+    .map((p, idx): DisciplineSheetRecord => {
+      const {statusKey, statusLabel} = deriveDisciplineStatusFromCards(
+        p.yellowCards,
+        p.redCards
+      );
+      return {
+        id: `disc-est-${p.id}-${idx + 1}`,
+        championshipId: p.championshipIds[0] ?? '',
+        playerName: p.name,
+        teamId: p.teamId,
+        teamName: p.teamName ?? p.teamId,
+        squadGroup: p.squadGroup,
+        position: p.position,
+        shirtNumber: p.shirtNumber > 0 ? p.shirtNumber : undefined,
+        yellowCards: p.yellowCards,
+        redCards: p.redCards,
+        statusLabel,
+        statusKey,
       };
     });
 }
 
-function mapStandingOverrides(rows: Record<string, string>[]): StandingOverride[] {
+/**
+ * 5. Aba Disciplina
+ * Colunas: id_campeonato,jogador,time,quadro,posicao,numero_camisa,amarelos,vermelhos,status_disciplina
+ */
+function mapDiscipline(rows: Record<string, string>[], teams: Team[]): DisciplineSheetRecord[] {
   return rows
-    .filter((r) => r.campeonato_id && r.time_id)
-    .map((r) => ({
-      championshipId: r.campeonato_id,
-      teamId: r.time_id,
-      points: toNum(r.pontos, 0),
-      played: toNum(r.jogos, 0),
-      wins: toNum(r.vitorias, 0),
-      draws: toNum(r.empates, 0),
-      losses: toNum(r.derrotas, 0),
-      goalsFor: toNum(r.gp, 0),
-      goalsAgainst: toNum(r.gc, 0),
-    }));
+    .map((r, idx): DisciplineSheetRecord | null => {
+      const playerName = cell(r, 'jogador');
+      const teamRaw = cell(r, 'time');
+      if (!playerName || !teamRaw) return null;
+
+      const championshipId = cell(r, 'id_campeonato');
+      const teamId = resolveTeamId(teamRaw, teams, championshipId);
+      const squadGroup = cell(r, 'quadro') || undefined;
+      const position = cell(r, 'posicao') || undefined;
+      const shirtRaw = cell(r, 'numero_camisa');
+      const shirtNumber = shirtRaw !== '' ? toNum(shirtRaw, 0) : undefined;
+      const yellowCards = toNum(cell(r, 'amarelos') || cell(r, 'cartoes_amarelos'), 0);
+      const redCards = toNum(cell(r, 'vermelhos') || cell(r, 'cartoes_vermelhos'), 0);
+      const statusLabel = cell(r, 'status_disciplina') || cell(r, 'status');
+      const statusKey = normalizeDisciplineStatusKey(statusLabel);
+
+      return {
+        id: `disc-${championshipId || 'geral'}-${slugify(teamId)}-${slugify(playerName)}-${idx + 1}`,
+        championshipId,
+        playerName,
+        teamId,
+        teamName: teamRaw,
+        squadGroup,
+        position,
+        shirtNumber,
+        yellowCards,
+        redCards,
+        statusLabel,
+        statusKey,
+      };
+    })
+    .filter((d): d is DisciplineSheetRecord => d !== null);
 }
 
+function normalizeInstagramUrl(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const safe = isSafeHttpUrl(trimmed);
+  if (safe) return safe;
+  const handle = trimmed.replace(/^@/, '').trim();
+  if (!handle || !/^[a-zA-Z0-9._-]+$/.test(handle)) return undefined;
+  return `https://instagram.com/${encodeURIComponent(handle)}`;
+}
+
+function normalizeWhatsAppUrl(rawLink: string, rawPhone?: string): string | undefined {
+  const linkTrimmed = rawLink.trim();
+  if (linkTrimmed) {
+    const safe = isSafeHttpUrl(linkTrimmed);
+    if (safe) return safe;
+    const digits = linkTrimmed.replace(/\D/g, '');
+    if (digits.length >= 10) return `https://wa.me/${digits}`;
+  }
+  const phoneDigits = (rawPhone ?? '').replace(/\D/g, '');
+  if (phoneDigits.length >= 10) {
+    const withCountry =
+      phoneDigits.length <= 11 && !phoneDigits.startsWith('55')
+        ? `55${phoneDigits}`
+        : phoneDigits;
+    return `https://wa.me/${withCountry}`;
+  }
+  return undefined;
+}
+
+/**
+ * 6. Aba Patrocinadores
+ * Colunas: id_campeonato,nome_empresa,categoria,url_logo,link_instagram,whatsapp,link_site,status
+ */
 function mapSponsors(rows: Record<string, string>[]): Sponsor[] {
   return rows
-    .filter((r) => r.nome)
-    .map((r, i) => ({
-      id: r.id || `sp-${i}`,
-      name: r.nome,
-      category: r.categoria || 'Apoiador',
-    }));
+    .map((r, idx): Sponsor | null => {
+      const name = cell(r, 'nome_empresa') || cell(r, 'nome');
+      if (!name) return null;
+
+      const status = cell(r, 'status');
+      const statusNorm = status
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      if (statusNorm !== 'ativo') return null;
+
+      const championshipId = cell(r, 'id_campeonato') || undefined;
+      const category = cell(r, 'categoria') || 'Apoiador';
+      const logoUrl = normalizeCrestUrl(cell(r, 'url_logo'));
+      const instagramUrl = normalizeInstagramUrl(cell(r, 'link_instagram'));
+      const whatsappUrl = normalizeWhatsAppUrl(cell(r, 'whatsapp'));
+      const websiteUrl = isSafeHttpUrl(cell(r, 'link_site'));
+
+      return {
+        id: `pat-${slugify(name)}-${idx + 1}`,
+        championshipId,
+        name,
+        category,
+        logoUrl,
+        instagramUrl,
+        whatsappUrl,
+        websiteUrl,
+        status,
+      };
+    })
+    .filter((s): s is Sponsor => s !== null);
 }
 
-export function getMockLeagueData(): LeagueData {
+/**
+ * 7. Aba Contatos_Transmissao
+ * Colunas: tipo_chamada,titulo_chamada,descricao,nome_responsavel,whatsapp,link_whatsapp,link_instagram,texto_botao,ativo
+ */
+function mapContactCallouts(rows: Record<string, string>[]): ContactCallout[] {
+  return rows
+    .map((r, idx): ContactCallout | null => {
+      const title = cell(r, 'titulo_chamada');
+      if (!title) return null;
+
+      const activeRaw = cell(r, 'ativo')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      if (activeRaw !== 'sim' && activeRaw !== 's' && activeRaw !== 'true' && activeRaw !== 'ativo') {
+        return null;
+      }
+
+      const type = cell(r, 'tipo_chamada') || 'Contato';
+      const description = cell(r, 'descricao');
+      const responsibleName = cell(r, 'nome_responsavel') || undefined;
+      const whatsappLabel = cell(r, 'whatsapp') || undefined;
+      const whatsappUrl = normalizeWhatsAppUrl(cell(r, 'link_whatsapp'), whatsappLabel);
+      const instagramUrl = normalizeInstagramUrl(cell(r, 'link_instagram'));
+      const buttonText = cell(r, 'texto_botao') || 'Falar no WhatsApp';
+
+      return {
+        id: `ct-${slugify(type)}-${idx + 1}`,
+        type,
+        title,
+        description,
+        responsibleName,
+        whatsappLabel,
+        whatsappUrl,
+        instagramUrl,
+        buttonText,
+        active: true,
+      };
+    })
+    .filter((c): c is ContactCallout => c !== null);
+}
+
+export function getEmptyLeagueData(
+  status: LeagueData['dataSource'] = 'unconfigured',
+  errorMessage?: string
+): LeagueData {
   return {
-    championships: MOCK_CHAMPIONSHIPS,
-    teams: MOCK_TEAMS,
-    players: MOCK_PLAYERS,
-    matches: MOCK_MATCHES,
-    sponsors: MOCK_SPONSORS,
-    dataSource: 'mock',
+    championships: [],
+    teams: [],
+    roster: [],
+    players: [],
+    discipline: [],
+    matches: [],
+    sponsors: [],
+    contactCallouts: [],
+    dataSource: status,
+    errorMessage,
     lastUpdated: new Date().toISOString(),
   };
 }
 
 export async function loadLeagueData(): Promise<LeagueData> {
   if (!hasConfiguredSheets()) {
-    return getMockLeagueData();
+    return getEmptyLeagueData('unconfigured');
   }
 
   try {
     const [
       campRows,
       teamRows,
-      playerRows,
+      rosterRows,
       matchRows,
-      eventRows,
-      standingRows,
+      statRows,
+      disciplineRows,
       sponsorRows,
+      contactRows,
     ] = await Promise.all([
-      GOOGLE_SHEETS_CSV_URLS.campeonatos
-        ? fetchSheetRows(GOOGLE_SHEETS_CSV_URLS.campeonatos)
-        : Promise.resolve([]),
-      GOOGLE_SHEETS_CSV_URLS.times
-        ? fetchSheetRows(GOOGLE_SHEETS_CSV_URLS.times)
-        : Promise.resolve([]),
-      GOOGLE_SHEETS_CSV_URLS.jogadores
-        ? fetchSheetRows(GOOGLE_SHEETS_CSV_URLS.jogadores)
-        : Promise.resolve([]),
-      GOOGLE_SHEETS_CSV_URLS.jogos
-        ? fetchSheetRows(GOOGLE_SHEETS_CSV_URLS.jogos)
-        : Promise.resolve([]),
-      GOOGLE_SHEETS_CSV_URLS.eventos
-        ? fetchSheetRows(GOOGLE_SHEETS_CSV_URLS.eventos)
-        : Promise.resolve([]),
-      GOOGLE_SHEETS_CSV_URLS.classificacao
-        ? fetchSheetRows(GOOGLE_SHEETS_CSV_URLS.classificacao)
-        : Promise.resolve([]),
-      GOOGLE_SHEETS_CSV_URLS.patrocinadores
-        ? fetchSheetRows(GOOGLE_SHEETS_CSV_URLS.patrocinadores)
-        : Promise.resolve([]),
+      fetchSheetRows(GOOGLE_SHEET_TABS.campeonatos),
+      fetchSheetRows(GOOGLE_SHEET_TABS.times),
+      fetchSheetRows(GOOGLE_SHEET_TABS.elencos).catch(() => [] as Record<string, string>[]),
+      fetchSheetRows(GOOGLE_SHEET_TABS.jogos),
+      fetchSheetRows(GOOGLE_SHEET_TABS.estatisticas).catch(() => [] as Record<string, string>[]),
+      fetchSheetRows(GOOGLE_SHEET_TABS.disciplina).catch(() => [] as Record<string, string>[]),
+      fetchSheetRows(GOOGLE_SHEET_TABS.patrocinadores).catch(() => [] as Record<string, string>[]),
+      fetchSheetRows(GOOGLE_SHEET_TABS.contatosTransmissao).catch(() => [] as Record<string, string>[]),
     ]);
 
-    const data: LeagueData = {
-      championships: campRows.length > 0 ? mapChampionships(campRows) : MOCK_CHAMPIONSHIPS,
-      teams: teamRows.length > 0 ? mapTeams(teamRows) : MOCK_TEAMS,
-      players: playerRows.length > 0 ? mapPlayers(playerRows) : MOCK_PLAYERS,
-      matches: matchRows.length > 0 ? mapMatches(matchRows, eventRows) : MOCK_MATCHES,
-      sponsors: sponsorRows.length > 0 ? mapSponsors(sponsorRows) : MOCK_SPONSORS,
-      manualStandings: standingRows.length > 0 ? mapStandingOverrides(standingRows) : undefined,
+    const championships = mapChampionships(campRows);
+    const teams = mapTeams(teamRows);
+    const roster = mapRoster(rosterRows, teams);
+    const matches = mapMatches(matchRows, teams);
+    const players = mapPlayers(statRows, teams);
+    const sheetDiscipline = mapDiscipline(disciplineRows, teams);
+    const discipline =
+      sheetDiscipline.length > 0 ? sheetDiscipline : deriveDisciplineFromStats(players);
+    const sponsors = mapSponsors(sponsorRows);
+    const contactCallouts = mapContactCallouts(contactRows);
+
+    return {
+      championships,
+      teams,
+      roster,
+      players,
+      discipline,
+      matches,
+      sponsors,
+      contactCallouts,
       dataSource: 'sheets',
       lastUpdated: new Date().toISOString(),
     };
-
-    if (SHEET_SYNC_CONFIG.enableOfflineCache) {
-      try {
-        localStorage.setItem(SHEET_SYNC_CONFIG.cacheKey, JSON.stringify(data));
-      } catch {
-        // Ignore storage quota errors
-      }
-    }
-
-    return data;
-  } catch {
-    // Offline or sheet error: fall back to cached sheet data or mock data
-    if (SHEET_SYNC_CONFIG.enableOfflineCache) {
-      try {
-        const cached = localStorage.getItem(SHEET_SYNC_CONFIG.cacheKey);
-        if (cached) return JSON.parse(cached) as LeagueData;
-      } catch {
-        // Ignore parse error
-      }
-    }
-    return getMockLeagueData();
+  } catch (err) {
+    const msg =
+      err instanceof Error
+        ? err.message
+        : 'Não foi possível carregar os dados da planilha do Google.';
+    return getEmptyLeagueData('error', msg);
   }
 }

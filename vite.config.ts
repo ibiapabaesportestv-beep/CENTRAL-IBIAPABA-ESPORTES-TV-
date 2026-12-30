@@ -86,18 +86,7 @@ export default defineConfig(() => {
             },
             {
               urlPattern: /^https:\/\/docs\.google\.com\/spreadsheets\/.*/i,
-              handler: 'NetworkFirst',
-              options: {
-                cacheName: 'google-sheets-csv-cache',
-                networkTimeoutSeconds: 5,
-                expiration: {
-                  maxEntries: 20,
-                  maxAgeSeconds: 60 * 60 * 24,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
+              handler: 'NetworkOnly',
             },
           ],
         },
