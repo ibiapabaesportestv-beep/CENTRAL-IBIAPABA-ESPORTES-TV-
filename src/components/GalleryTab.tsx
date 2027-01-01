@@ -4,13 +4,18 @@ import {
   Camera,
   CheckCircle2,
   ImagePlus,
+  Instagram,
   RefreshCw,
   ShieldCheck,
   Upload,
   User,
   X,
 } from 'lucide-react';
-import {sendGalleryPhotoToAppsScript} from '../config/sheets';
+import {
+  normalizeInstagramTags,
+  OFFICIAL_INSTAGRAM_HANDLE,
+  sendGalleryPhotoToAppsScript,
+} from '../config/sheets';
 import type {GalleryPhoto} from '../types';
 
 interface GalleryTabProps {
@@ -147,13 +152,39 @@ function PhotoCard({
       </div>
 
       <div className="p-4 flex flex-col flex-1 justify-between gap-3">
-        {photo.caption ? (
-          <p className="text-sm text-[#0C142A] leading-snug line-clamp-3">
-            {photo.caption}
-          </p>
-        ) : (
-          <p className="text-xs text-slate-400 italic">Sem legenda</p>
-        )}
+        <div className="space-y-2">
+          {photo.caption ? (
+            <p className="text-sm text-[#0C142A] leading-snug line-clamp-3">
+              {photo.caption}
+            </p>
+          ) : (
+            <p className="text-xs text-slate-400 italic">Sem legenda</p>
+          )}
+
+          {photo.instagramTags && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {photo.instagramTags
+                .split(/\s+/)
+                .filter(Boolean)
+                .map((tag) => {
+                  const username = tag.replace(/^@/, '');
+                  return (
+                    <a
+                      key={tag}
+                      href={`https://instagram.com/${encodeURIComponent(username)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0B8040] hover:underline bg-[#14BE61]/10 px-2 py-0.5 rounded-md"
+                    >
+                      <Instagram className="w-3 h-3 shrink-0" />
+                      {tag}
+                    </a>
+                  );
+                })}
+            </div>
+          )}
+        </div>
 
         <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs text-[#505E70]">
           <span className="font-semibold text-[#182945] truncate">{photo.author}</span>
@@ -182,6 +213,7 @@ export function GalleryTab({
   // Upload form state
   const [author, setAuthor] = useState('');
   const [caption, setCaption] = useState('');
+  const [instagramTagsInput, setInstagramTagsInput] = useState('');
   const [compressed, setCompressed] = useState<CompressedImageData | null>(null);
   const [compressing, setCompressing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -218,6 +250,7 @@ export function GalleryTab({
   const resetForm = () => {
     setAuthor('');
     setCaption('');
+    setInstagramTagsInput('');
     setCompressed(null);
     setFormError(null);
     setSuccessInfo(null);
@@ -256,6 +289,7 @@ export function GalleryTab({
 
     const trimmedAuthor = author.trim();
     const trimmedCaption = caption.trim();
+    const userEnteredHandles = normalizeInstagramTags(instagramTagsInput, false);
 
     if (trimmedAuthor.length < 2) {
       setFormError('Informe o nome do autor (mínimo 2 caracteres).');
@@ -265,10 +299,16 @@ export function GalleryTab({
       setFormError('Escreva uma legenda para a sua foto.');
       return;
     }
+    if (!userEnteredHandles) {
+      setFormError('Informe pelo menos um @ do Instagram para marcar na publicação.');
+      return;
+    }
     if (!compressed) {
       setFormError('Selecione uma imagem antes de enviar.');
       return;
     }
+
+    const finalInstagramTags = normalizeInstagramTags(userEnteredHandles, true);
 
     setSubmitting(true);
     try {
@@ -276,6 +316,7 @@ export function GalleryTab({
         author: trimmedAuthor,
         profile: isAdmin ? 'Admin' : 'Torcedor',
         caption: trimmedCaption,
+        instagramTags: finalInstagramTags,
         imageBase64: compressed.base64,
         fileType: compressed.fileType,
       });
@@ -500,6 +541,28 @@ export function GalleryTab({
                     />
                   </label>
 
+                  <label className="block">
+                    <span className="text-xs font-semibold text-[#182945] flex items-center gap-1.5 mb-1.5">
+                      <Instagram className="w-3.5 h-3.5 text-[#0B8040]" />
+                      Marcar @ no Instagram (obrigatório)
+                    </span>
+                    <input
+                      type="text"
+                      required
+                      maxLength={300}
+                      value={instagramTagsInput}
+                      onChange={(e) => setInstagramTagsInput(e.target.value)}
+                      placeholder="Ex: @seuinstagram @seutime"
+                      className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-slate-50/70 text-sm text-[#0C142A] focus:outline-none focus:ring-2 focus:ring-[#14BE61] focus:bg-white"
+                    />
+                    <span className="mt-1.5 flex items-start gap-1.5 text-[11px] font-medium text-[#0B8040] bg-[#14BE61]/10 border border-[#14BE61]/30 rounded-lg px-2.5 py-1.5 leading-snug">
+                      <Instagram className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        <strong>{OFFICIAL_INSTAGRAM_HANDLE}</strong> já será marcado automaticamente na publicação.
+                      </span>
+                    </span>
+                  </label>
+
                   <div>
                     <span className="text-xs font-semibold text-[#182945] block mb-1.5">
                       Imagem * (otimizada automaticamente até 1000px)
@@ -626,6 +689,28 @@ export function GalleryTab({
                 <p className="text-sm text-[#E9ECEF]/90 leading-relaxed">
                   {lightboxPhoto.caption}
                 </p>
+              )}
+              {lightboxPhoto.instagramTags && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  {lightboxPhoto.instagramTags
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .map((tag) => {
+                      const username = tag.replace(/^@/, '');
+                      return (
+                        <a
+                          key={tag}
+                          href={`https://instagram.com/${encodeURIComponent(username)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#14BE61] hover:underline bg-white/10 px-2.5 py-1 rounded-lg"
+                        >
+                          <Instagram className="w-3.5 h-3.5 shrink-0" />
+                          {tag}
+                        </a>
+                      );
+                    })}
+                </div>
               )}
             </div>
           </div>

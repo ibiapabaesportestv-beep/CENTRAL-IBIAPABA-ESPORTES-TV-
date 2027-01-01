@@ -132,10 +132,42 @@ export async function sendMetricToAppsScript(
   }
 }
 
+export const OFFICIAL_INSTAGRAM_HANDLE = '@ibiapabaesportestv';
+
+export function normalizeInstagramTags(raw: string, includeOfficial = true): string {
+  const seen = new Set<string>();
+  const handles: string[] = [];
+
+  const pushHandle = (token: string) => {
+    const cleaned = token
+      .trim()
+      .replace(/^[,;]+|[,;]+$/g, '')
+      .replace(/^@+/, '')
+      .replace(/[^a-zA-Z0-9._]/g, '');
+    if (!cleaned) return;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    handles.push(`@${cleaned}`);
+  };
+
+  if (includeOfficial) {
+    pushHandle(OFFICIAL_INSTAGRAM_HANDLE);
+  }
+
+  raw
+    .split(/[\s,;]+/)
+    .filter(Boolean)
+    .forEach(pushHandle);
+
+  return handles.join(' ');
+}
+
 export interface GalleryUploadPayload {
   author: string;
   profile: 'Admin' | 'Torcedor';
   caption: string;
+  instagramTags: string;
   imageBase64: string;
   fileType: string;
 }
@@ -146,6 +178,8 @@ export async function sendGalleryPhotoToAppsScript(
   if (!isValidAppsScriptUrl(GOOGLE_APPS_SCRIPT_WEBAPP_URL)) {
     return {sent: false, reason: 'unconfigured'};
   }
+
+  const normalizedTags = normalizeInstagramTags(payload.instagramTags, true);
 
   await fetch(GOOGLE_APPS_SCRIPT_WEBAPP_URL, {
     method: 'POST',
@@ -158,6 +192,7 @@ export async function sendGalleryPhotoToAppsScript(
       autor: payload.author.trim(),
       perfil: payload.profile,
       legenda: payload.caption.trim(),
+      instagram_marcacoes: normalizedTags,
       imagemBase64: payload.imageBase64,
       tipoArquivo: payload.fileType,
     }),
@@ -892,6 +927,12 @@ function mapGallery(rows: Record<string, string>[]): GalleryPhoto[] {
         profileRaw === 'admin' || profileRaw === 'administrador' ? 'Admin' : 'Torcedor';
       const caption = cell(r, 'legenda') || cell(r, 'descricao');
       const date = cell(r, 'data') || cell(r, 'data_envio');
+      const rawTags =
+        cell(r, 'instagram_marcacoes') ||
+        cell(r, 'marcacoes_instagram') ||
+        cell(r, 'instagram') ||
+        cell(r, 'arrobas');
+      const instagramTags = rawTags ? normalizeInstagramTags(rawTags, false) : undefined;
 
       return {
         id: `gal-${idx + 1}-${slugify(author) || 'foto'}`,
@@ -901,6 +942,7 @@ function mapGallery(rows: Record<string, string>[]): GalleryPhoto[] {
         caption,
         photoUrl,
         status,
+        instagramTags,
       };
     })
     .filter((item): item is GalleryPhoto => item !== null);

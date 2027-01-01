@@ -204,6 +204,7 @@ export interface GalleryPhoto {
   caption: string;
   photoUrl: string;
   status: string;
+  instagramTags?: string;
 }
 
 export type DataSourceStatus = 'sheets' | 'unconfigured' | 'error';
