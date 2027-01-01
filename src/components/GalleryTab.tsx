@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  extractGoogleDriveFileId,
   normalizeInstagramTags,
   OFFICIAL_INSTAGRAM_HANDLE,
   sendGalleryPhotoToAppsScript,
@@ -97,6 +98,75 @@ function compressImageForUpload(file: File): Promise<CompressedImageData> {
   });
 }
 
+function buildGalleryImageCandidates(url: string): string[] {
+  const candidates: string[] = [];
+  const push = (val?: string) => {
+    if (val && !candidates.includes(val)) candidates.push(val);
+  };
+
+  const driveId = extractGoogleDriveFileId(url);
+  if (driveId) {
+    push(`https://lh3.googleusercontent.com/d/${driveId}=s1600`);
+    push(`https://drive.google.com/thumbnail?id=${driveId}&sz=w1600`);
+    push(`https://drive.google.com/uc?export=view&id=${driveId}`);
+  }
+  push(url);
+  return candidates;
+}
+
+function ResilientGalleryImage({
+  url,
+  alt,
+  loading = 'lazy',
+  className,
+  onAllFailed,
+}: {
+  url: string;
+  alt: string;
+  loading?: 'lazy' | 'eager';
+  className: string;
+  onAllFailed?: () => void;
+}) {
+  const candidates = useMemo(() => buildGalleryImageCandidates(url), [url]);
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setAttempt(0);
+    setFailed(false);
+  }, [url]);
+
+  if (failed || candidates.length === 0) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 gap-2 p-4 text-center">
+        <Camera className="w-8 h-8 opacity-60" />
+        <span className="text-xs">Imagem indisponível</span>
+      </div>
+    );
+  }
+
+  const currentSrc = candidates[Math.min(attempt, candidates.length - 1)];
+
+  return (
+    <img
+      src={currentSrc}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      crossOrigin="anonymous"
+      loading={loading}
+      onError={() => {
+        if (attempt + 1 < candidates.length) {
+          setAttempt((prev) => prev + 1);
+        } else {
+          setFailed(true);
+          onAllFailed?.();
+        }
+      }}
+      className={className}
+    />
+  );
+}
+
 function PhotoCard({
   photo,
   onOpen,
@@ -113,21 +183,13 @@ function PhotoCard({
       className="group bg-white rounded-2xl border border-slate-200/80 overflow-hidden flex flex-col hover:border-[#14BE61]/60 hover:shadow-sm transition-all cursor-pointer"
     >
       <div className="relative aspect-[4/3] bg-[#0C142A] overflow-hidden">
-        {!failed ? (
-          <img
-            src={photo.photoUrl}
-            alt={photo.caption || `Foto enviada por ${photo.author}`}
-            referrerPolicy="no-referrer"
-            loading="lazy"
-            onError={() => setFailed(true)}
-            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-          />
-        ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center text-slate-400 gap-2 p-4 text-center">
-            <Camera className="w-8 h-8 opacity-60" />
-            <span className="text-xs">Imagem indisponível</span>
-          </div>
-        )}
+        <ResilientGalleryImage
+          url={photo.photoUrl}
+          alt={photo.caption || `Foto enviada por ${photo.author}`}
+          loading="lazy"
+          onAllFailed={() => setFailed(true)}
+          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+        />
 
         <span
           className={`absolute top-2.5 left-2.5 px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 shadow-xs ${
@@ -642,12 +704,14 @@ export function GalleryTab({
             >
               <X className="w-5 h-5" />
             </button>
-            <img
-              src={lightboxPhoto.photoUrl}
-              alt={lightboxPhoto.caption || `Foto de ${lightboxPhoto.author}`}
-              referrerPolicy="no-referrer"
-              className="w-full max-h-[75vh] object-contain bg-black"
-            />
+            <div className="w-full min-h-[260px] max-h-[75vh] bg-black flex items-center justify-center overflow-hidden">
+              <ResilientGalleryImage
+                url={lightboxPhoto.photoUrl}
+                alt={lightboxPhoto.caption || `Foto de ${lightboxPhoto.author}`}
+                loading="eager"
+                className="w-full max-h-[75vh] object-contain bg-black"
+              />
+            </div>
             <div className="p-4 sm:p-5 text-white space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">

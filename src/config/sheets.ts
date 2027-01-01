@@ -381,25 +381,39 @@ function normalizeCrestUrl(rawUrl: string): string | undefined {
 }
 
 /**
- * Normaliza URLs de fotos da Galeria em alta resolução (incluindo links do Google Drive).
+ * Extrai o ID de um arquivo a partir de qualquer formato de URL do Google Drive.
+ */
+export function extractGoogleDriveFileId(rawUrl: string): string | undefined {
+  const safe = isSafeHttpUrl(rawUrl);
+  if (!safe) return undefined;
+
+  const patterns = [
+    /drive\.google\.com\/file\/d\/([^/?#&]+)/i,
+    /drive\.google\.com\/thumbnail\?(?:.*&)?id=([^&#]+)/i,
+    /drive\.google\.com\/open\?(?:.*&)?id=([^&#]+)/i,
+    /drive\.google\.com\/uc\?(?:.*&)?id=([^&#]+)/i,
+    /lh3\.googleusercontent\.com\/d\/([^/?#&=]+)/i,
+  ];
+
+  for (const regex of patterns) {
+    const match = safe.match(regex);
+    if (match?.[1]) {
+      return match[1];
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Normaliza URLs de fotos da Galeria em alta definição (incluindo todos os formatos do Google Drive).
  */
 function normalizeGalleryPhotoUrl(rawUrl: string): string | undefined {
   const safe = isSafeHttpUrl(rawUrl);
   if (!safe) return undefined;
 
-  const driveFileMatch = safe.match(/drive\.google\.com\/file\/d\/([^/]+)/i);
-  if (driveFileMatch?.[1]) {
-    return `https://drive.google.com/thumbnail?id=${driveFileMatch[1]}&sz=w1200`;
-  }
-
-  const driveOpenMatch = safe.match(/drive\.google\.com\/open\?id=([^&]+)/i);
-  if (driveOpenMatch?.[1]) {
-    return `https://drive.google.com/thumbnail?id=${driveOpenMatch[1]}&sz=w1200`;
-  }
-
-  const driveUcMatch = safe.match(/drive\.google\.com\/uc\?(?:.*&)?id=([^&]+)/i);
-  if (driveUcMatch?.[1]) {
-    return `https://drive.google.com/thumbnail?id=${driveUcMatch[1]}&sz=w1200`;
+  const driveId = extractGoogleDriveFileId(safe);
+  if (driveId) {
+    return `https://lh3.googleusercontent.com/d/${driveId}=s1600`;
   }
 
   return safe;
