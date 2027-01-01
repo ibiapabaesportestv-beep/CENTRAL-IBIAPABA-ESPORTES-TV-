@@ -3,20 +3,39 @@ import {
   Calendar,
   Camera,
   CheckCircle2,
+  Clock,
   ImagePlus,
   Instagram,
+  Lock,
+  Maximize2,
+  MessageCircle,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Upload,
   User,
+  UserPlus,
   X,
 } from 'lucide-react';
 import {
+  countGalleryPhotosByHandle,
   extractGoogleDriveFileId,
+  getPrimaryInstagramHandle,
   normalizeInstagramTags,
   OFFICIAL_INSTAGRAM_HANDLE,
   sendGalleryPhotoToAppsScript,
 } from '../config/sheets';
+import {
+  checkWhatsAppInviteInput,
+  commitWhatsAppInvite,
+  formatCooldown,
+  getGalleryQuotaState,
+  getRemainingCooldownSeconds,
+  recordGalleryPhotoSent,
+  WHATSAPP_BONUS_PHOTOS,
+  WHATSAPP_INVITES_REQUIRED,
+  type GalleryQuotaState,
+} from '../utils/galleryQuota';
 import type {GalleryPhoto} from '../types';
 
 interface GalleryTabProps {
@@ -24,6 +43,7 @@ interface GalleryTabProps {
   isAdmin: boolean;
   isRefreshing: boolean;
   onRefresh: () => void;
+  onNavigateToRegister?: () => void;
 }
 
 interface CompressedImageData {
@@ -167,28 +187,75 @@ function ResilientGalleryImage({
   );
 }
 
+const STAGGER_DELAY_CLASSES = [
+  'delay-0',
+  'delay-75',
+  'delay-100',
+  'delay-150',
+  'delay-200',
+  'delay-300',
+];
+
+function useScrollReveal<T extends HTMLElement>() {
+  const ref = useRef<T | null>(null);
+  const [isVisible, setIsVisible] = useState(false);
+
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+
+    if (typeof IntersectionObserver === 'undefined') {
+      setIsVisible(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsVisible(true);
+          observer.disconnect();
+        }
+      },
+      {threshold: 0.08, rootMargin: '0px 0px -24px 0px'}
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  return {ref, isVisible};
+}
+
 function PhotoCard({
   photo,
+  index,
   onOpen,
 }: {
   photo: GalleryPhoto;
+  index: number;
   onOpen: (photo: GalleryPhoto) => void;
 }) {
   const [failed, setFailed] = useState(false);
+  const {ref, isVisible} = useScrollReveal<HTMLDivElement>();
   const isAdminPost = photo.profile === 'Admin';
+  const delayClass = STAGGER_DELAY_CLASSES[index % STAGGER_DELAY_CLASSES.length];
 
   return (
-    <article
-      onClick={() => !failed && onOpen(photo)}
-      className="group bg-white rounded-2xl border border-slate-200/80 overflow-hidden flex flex-col hover:border-[#14BE61]/60 hover:shadow-sm transition-all cursor-pointer"
+    <div
+      ref={ref}
+      className={`reveal-up ${isVisible ? `is-visible ${delayClass}` : ''} flex`}
     >
+      <article
+        onClick={() => !failed && onOpen(photo)}
+        className="group w-full bg-white rounded-2xl border border-slate-200/80 overflow-hidden flex flex-col hover:border-[#14BE61]/60 hover:shadow-lg hover:-translate-y-0.5 active:scale-[0.99] transition-all duration-300 cursor-pointer"
+      >
       <div className="relative aspect-[4/3] bg-[#0C142A] overflow-hidden">
         <ResilientGalleryImage
           url={photo.photoUrl}
           alt={photo.caption || `Foto enviada por ${photo.author}`}
           loading="lazy"
           onAllFailed={() => setFailed(true)}
-          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+          className="w-full h-full object-cover group-hover:scale-105 group-active:scale-105 transition-transform duration-500 ease-out"
         />
 
         <span
@@ -205,6 +272,15 @@ function PhotoCard({
           )}
           {photo.profile}
         </span>
+
+        {!failed && (
+          <span
+            aria-hidden="true"
+            className="absolute top-2.5 right-2.5 w-8 h-8 rounded-lg bg-[#0C142A]/70 text-white inline-flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-200"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </span>
+        )}
       </div>
 
       <div className="p-4 flex flex-col flex-1 justify-between gap-3">
@@ -252,7 +328,8 @@ function PhotoCard({
           )}
         </div>
       </div>
-    </article>
+      </article>
+    </div>
   );
 }
 
@@ -261,10 +338,25 @@ export function GalleryTab({
   isAdmin,
   isRefreshing,
   onRefresh,
+  onNavigateToRegister,
 }: GalleryTabProps) {
   const [profileFilter, setProfileFilter] = useState<'todos' | 'Admin' | 'Torcedor'>('todos');
   const [showUploadModal, setShowUploadModal] = useState(false);
+  const [showUnlockModal, setShowUnlockModal] = useState(false);
   const [lightboxPhoto, setLightboxPhoto] = useState<GalleryPhoto | null>(null);
+
+  // Quota & anti-spam state (persisted in localStorage)
+  const [quota, setQuota] = useState<GalleryQuotaState>(() => getGalleryQuotaState());
+  const [unlockReason, setUnlockReason] = useState<string | null>(null);
+  const [cooldownSeconds, setCooldownSeconds] = useState<number>(() =>
+    getRemainingCooldownSeconds(getGalleryQuotaState().lastSentAt)
+  );
+  const [bonusBanner, setBonusBanner] = useState<string | null>(null);
+
+  // WhatsApp invite unlock state
+  const [invitePhoneInput, setInvitePhoneInput] = useState('');
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const [recentInvited, setRecentInvited] = useState<string[]>([]);
 
   // Upload form state
   const [author, setAuthor] = useState('');
@@ -277,11 +369,39 @@ export function GalleryTab({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Sync quota when component mounts / becomes visible
+  useEffect(() => {
+    const sync = () => {
+      const fresh = getGalleryQuotaState();
+      setQuota(fresh);
+      setCooldownSeconds(isAdmin ? 0 : getRemainingCooldownSeconds(fresh.lastSentAt));
+    };
+    sync();
+    window.addEventListener('focus', sync);
+    return () => window.removeEventListener('focus', sync);
+  }, [isAdmin]);
+
+  // Tick 2-minute anti-spam cooldown countdown
+  useEffect(() => {
+    if (isAdmin) {
+      setCooldownSeconds(0);
+      return;
+    }
+    const tick = () => {
+      setCooldownSeconds(getRemainingCooldownSeconds(quota.lastSentAt));
+    };
+    tick();
+    if (getRemainingCooldownSeconds(quota.lastSentAt) <= 0) return;
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [isAdmin, quota.lastSentAt]);
+
   // Close modals with ESC
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setLightboxPhoto(null);
+        setShowUnlockModal(false);
         if (!submitting) setShowUploadModal(false);
       }
     };
@@ -310,9 +430,65 @@ export function GalleryTab({
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
+  const remainingFreePhotos = Math.max(0, quota.photoLimit - quota.sentCount);
+  const hasUnlimitedUploads = isAdmin || quota.isRegistered;
+
+  const inviteCheck = useMemo(
+    () => checkWhatsAppInviteInput(invitePhoneInput, quota),
+    [invitePhoneInput, quota]
+  );
+
   const openUploadModal = () => {
+    const fresh = getGalleryQuotaState();
+    setQuota(fresh);
+    const cd = isAdmin ? 0 : getRemainingCooldownSeconds(fresh.lastSentAt);
+    setCooldownSeconds(cd);
+
+    if (!isAdmin && !fresh.isRegistered && fresh.sentCount >= fresh.photoLimit) {
+      setInviteError(null);
+      setInvitePhoneInput('');
+      setUnlockReason(
+        `Você atingiu o limite de ${fresh.photoLimit} fotos gratuitas neste aparelho.`
+      );
+      setShowUnlockModal(true);
+      return;
+    }
+
     resetForm();
     setShowUploadModal(true);
+  };
+
+  const handleConfirmWhatsAppInvite = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    setInviteError(null);
+    const check = checkWhatsAppInviteInput(invitePhoneInput, quota);
+    if (!check.valid) {
+      e.preventDefault();
+      setInviteError(check.message);
+      return;
+    }
+
+    const result = commitWhatsAppInvite(check.phone);
+    if (!result.ok) {
+      e.preventDefault();
+      setInviteError(result.message);
+      return;
+    }
+
+    setQuota(result.nextState);
+    setRecentInvited((prev) => [...prev, result.phone.formatted]);
+    setInvitePhoneInput('');
+
+    if (result.unlockedBonus) {
+      setRecentInvited([]);
+      setBonusBanner(
+        `Parabéns! Você convidou ${WHATSAPP_INVITES_REQUIRED} amigos e liberou +${WHATSAPP_BONUS_PHOTOS} fotos gratuitas.`
+      );
+      window.setTimeout(() => {
+        setShowUnlockModal(false);
+        resetForm();
+        setShowUploadModal(true);
+      }, 150);
+    }
   };
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -344,6 +520,29 @@ export function GalleryTab({
     const trimmedCaption = caption.trim();
     const userEnteredHandles = normalizeInstagramTags(instagramTagsInput, false);
 
+    // Re-check localStorage quota and 2-minute cooldown right before sending (Admin exempt)
+    if (!isAdmin) {
+      const fresh = getGalleryQuotaState();
+      setQuota(fresh);
+      if (!fresh.isRegistered && fresh.sentCount >= fresh.photoLimit) {
+        setShowUploadModal(false);
+        setInviteError(null);
+        setUnlockReason(
+          `Você atingiu o limite de ${fresh.photoLimit} fotos gratuitas neste aparelho.`
+        );
+        setShowUnlockModal(true);
+        return;
+      }
+      const cd = getRemainingCooldownSeconds(fresh.lastSentAt);
+      if (cd > 0) {
+        setCooldownSeconds(cd);
+        setFormError(
+          `Aguarde ${formatCooldown(cd)} antes de enviar outra foto (limite anti-spam de 2 minutos).`
+        );
+        return;
+      }
+    }
+
     if (trimmedAuthor.length < 2) {
       setFormError('Informe o nome do autor (mínimo 2 caracteres).');
       return;
@@ -365,6 +564,27 @@ export function GalleryTab({
 
     setSubmitting(true);
     try {
+      // Double-check against live Galeria sheet by first user @ handle (ignoring @ibiapabaesportestv)
+      if (!isAdmin) {
+        const fresh = getGalleryQuotaState();
+        setQuota(fresh);
+        if (!fresh.isRegistered) {
+          const primaryHandle = getPrimaryInstagramHandle(userEnteredHandles);
+          if (primaryHandle) {
+            const sheetCount = await countGalleryPhotosByHandle(primaryHandle);
+            if (sheetCount >= fresh.photoLimit) {
+              setShowUploadModal(false);
+              setInviteError(null);
+              setUnlockReason(
+                `O perfil ${primaryHandle} já atingiu o limite de ${fresh.photoLimit} fotos gratuitas na galeria.`
+              );
+              setShowUnlockModal(true);
+              return;
+            }
+          }
+        }
+      }
+
       await sendGalleryPhotoToAppsScript({
         author: trimmedAuthor,
         profile: isAdmin ? 'Admin' : 'Torcedor',
@@ -374,11 +594,18 @@ export function GalleryTab({
         fileType: 'image/jpeg',
       });
 
+      if (!isAdmin) {
+        const updatedQuota = recordGalleryPhotoSent();
+        setQuota(updatedQuota);
+        setCooldownSeconds(getRemainingCooldownSeconds(updatedQuota.lastSentAt));
+      }
+
       const confirmationMessage = isAdmin
         ? 'Foto enviada com sucesso como Admin! Ela entra aprovada na hora na galeria.'
         : 'Foto enviada com sucesso! Ela aparecerá na galeria assim que for aprovada pelo administrador.';
 
       setSuccessMessage(confirmationMessage);
+      setBonusBanner(null);
 
       if (isAdmin) {
         window.setTimeout(() => onRefresh(), 1500);
@@ -404,6 +631,15 @@ export function GalleryTab({
             </h2>
             <p className="text-xs sm:text-sm text-[#505E70]">
               Bastidores, torcidas e grandes momentos dos campeonatos da região.
+            </p>
+            <p className="text-[11px] font-semibold mt-1 text-[#0B8040]">
+              {isAdmin
+                ? 'Modo Admin · Envios ilimitados'
+                : quota.isRegistered
+                  ? 'Cadastro ativo · Envios ilimitados'
+                  : remainingFreePhotos > 0
+                    ? `${remainingFreePhotos} foto(s) gratuita(s) restante(s)`
+                    : 'Limite gratuito atingido — cadastre-se ou convide 4 amigos'}
             </p>
           </div>
         </div>
@@ -485,8 +721,13 @@ export function GalleryTab({
         </section>
       ) : (
         <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredPhotos.map((photo) => (
-            <PhotoCard key={photo.id} photo={photo} onOpen={setLightboxPhoto} />
+          {filteredPhotos.map((photo, index) => (
+            <PhotoCard
+              key={photo.id}
+              photo={photo}
+              index={index}
+              onOpen={setLightboxPhoto}
+            />
           ))}
         </section>
       )}
@@ -515,7 +756,9 @@ export function GalleryTab({
                 <p className="text-xs text-[#A0ACB5] mt-0.5">
                   {isAdmin
                     ? 'Modo Admin ativo · Aprovação imediata'
-                    : 'Moderação ativa · Enviada como Torcedor'}
+                    : quota.isRegistered
+                      ? 'Cadastro ativo · Envios ilimitados'
+                      : `Moderação ativa · ${remainingFreePhotos} foto(s) restante(s)`}
                 </p>
               </div>
               <button
@@ -656,6 +899,25 @@ export function GalleryTab({
                     </label>
                   </div>
 
+                  {bonusBanner && (
+                    <p className="rounded-xl bg-[#14BE61]/12 border border-[#14BE61]/40 px-3.5 py-2.5 text-xs font-semibold text-[#0B8040] flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 shrink-0" />
+                      <span>{bonusBanner}</span>
+                    </p>
+                  )}
+
+                  {!isAdmin && cooldownSeconds > 0 && (
+                    <p
+                      role="status"
+                      className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs font-semibold text-amber-800 flex items-center gap-2"
+                    >
+                      <Clock className="w-4 h-4 shrink-0" />
+                      <span>
+                        Aguarde {formatCooldown(cooldownSeconds)} para enviar outra foto (limite anti-spam).
+                      </span>
+                    </p>
+                  )}
+
                   {formError && (
                     <p
                       role="alert"
@@ -667,18 +929,199 @@ export function GalleryTab({
 
                   <button
                     type="submit"
-                    disabled={submitting || compressing}
+                    disabled={submitting || compressing || (!isAdmin && cooldownSeconds > 0)}
                     className="w-full min-h-[48px] px-5 rounded-xl bg-[#14BE61] hover:bg-[#19d16c] disabled:opacity-60 text-[#0C142A] text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Upload className="w-4 h-4" />
                     {submitting
                       ? 'Enviando foto...'
-                      : isAdmin
-                        ? 'Publicar Foto como Admin'
-                        : 'Enviar Foto para Moderação'}
+                      : !isAdmin && cooldownSeconds > 0
+                        ? `Aguarde ${formatCooldown(cooldownSeconds)}`
+                        : isAdmin
+                          ? 'Publicar Foto como Admin'
+                          : 'Enviar Foto para Moderação'}
                   </button>
                 </form>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Limit Reached / Unlock More Uploads Modal */}
+      {showUnlockModal && !hasUnlimitedUploads && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="gallery-unlock-title"
+          className="fixed inset-0 z-50 bg-[#0C142A]/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowUnlockModal(false)}
+        >
+          <div
+            className="w-full max-w-lg bg-white rounded-3xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-[#0C142A] text-white px-5 py-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[#14BE61]/20 text-[#14BE61] flex items-center justify-center shrink-0">
+                  <Lock className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3
+                    id="gallery-unlock-title"
+                    className="font-display text-2xl font-extrabold leading-tight"
+                  >
+                    Liberar mais envios
+                  </h3>
+                  <p className="text-xs text-[#A0ACB5]">
+                    {unlockReason ||
+                      `Você atingiu o limite de ${quota.photoLimit} fotos gratuitas.`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowUnlockModal(false)}
+                aria-label="Fechar aviso"
+                className="min-w-[36px] min-h-[36px] rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 overflow-y-auto">
+              {/* Option A: Free Registration */}
+              <div className="rounded-2xl border border-[#14BE61]/45 bg-[#14BE61]/8 p-4 space-y-3">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-[#0C142A] text-[#14BE61] flex items-center justify-center shrink-0">
+                    <UserPlus className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#0B8040]">
+                      Opção A · Recomendada
+                    </p>
+                    <h4 className="font-display text-xl font-bold text-[#0C142A] leading-tight">
+                      Fazer Cadastro Gratuito
+                    </h4>
+                    <p className="text-xs text-[#182945] mt-0.5 leading-relaxed">
+                      Libera <strong>envios ilimitados</strong> de fotos na Galeria para sempre (mantendo apenas o intervalo anti-spam de 2 min).
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowUnlockModal(false);
+                    onNavigateToRegister?.();
+                  }}
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-[#0C142A] hover:bg-[#182945] text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <UserPlus className="w-4 h-4 text-[#14BE61]" />
+                  Ir para Cadastre-se
+                </button>
+              </div>
+
+              <div className="flex items-center gap-3 text-[11px] font-semibold text-slate-400">
+                <span className="h-px flex-1 bg-slate-200" />
+                <span>ou escolha</span>
+                <span className="h-px flex-1 bg-slate-200" />
+              </div>
+
+              {/* Option B: Share with 4 WhatsApp friends */}
+              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#0B8040]">
+                      Opção B · +{WHATSAPP_BONUS_PHOTOS} fotos
+                    </p>
+                    <h4 className="font-display text-xl font-bold text-[#0C142A] leading-tight">
+                      Compartilhar com {WHATSAPP_INVITES_REQUIRED} amigos no WhatsApp
+                    </h4>
+                    <p className="text-xs text-[#505E70] mt-0.5 leading-relaxed">
+                      Informe {WHATSAPP_INVITES_REQUIRED} números diferentes com DDD e envie o convite do portal para ganhar +{WHATSAPP_BONUS_PHOTOS} créditos na hora.
+                    </p>
+                  </div>
+                  <span className="font-mono text-sm font-extrabold text-[#0B8040] bg-[#14BE61]/15 px-2.5 py-1 rounded-lg shrink-0">
+                    {quota.inviteProgress}/{WHATSAPP_INVITES_REQUIRED}
+                  </span>
+                </div>
+
+                {/* Progress bar */}
+                <div className="w-full h-2.5 rounded-full bg-slate-200 overflow-hidden">
+                  <div
+                    className="h-full bg-[#14BE61] transition-all duration-300"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        (quota.inviteProgress / WHATSAPP_INVITES_REQUIRED) * 100
+                      )}%`,
+                    }}
+                  />
+                </div>
+
+                <label className="block">
+                  <span className="text-xs font-semibold text-[#182945] block mb-1">
+                    Número do amigo (com DDD)
+                  </span>
+                  <input
+                    type="tel"
+                    value={invitePhoneInput}
+                    onChange={(e) => {
+                      setInvitePhoneInput(e.target.value);
+                      if (inviteError) setInviteError(null);
+                    }}
+                    placeholder="(88) 99999-9999"
+                    maxLength={20}
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white text-sm text-[#0C142A] focus:outline-none focus:ring-2 focus:ring-[#14BE61]"
+                  />
+                </label>
+
+                {(inviteError ||
+                  (invitePhoneInput.trim().length > 0 && !inviteCheck.valid)) && (
+                  <p
+                    role="alert"
+                    className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-red-700"
+                  >
+                    {inviteError || (!inviteCheck.valid ? inviteCheck.message : '')}
+                  </p>
+                )}
+
+                {inviteCheck.valid ? (
+                  <a
+                    href={inviteCheck.waUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={handleConfirmWhatsAppInvite}
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-[#14BE61] hover:bg-[#19d16c] text-[#0C142A] text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4 shrink-0" />
+                    Enviar no WhatsApp ({quota.inviteProgress + 1}/{WHATSAPP_INVITES_REQUIRED})
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    disabled
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-slate-200 text-slate-500 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-not-allowed"
+                  >
+                    <MessageCircle className="w-4 h-4 shrink-0" />
+                    Enviar no WhatsApp ({quota.inviteProgress + 1}/{WHATSAPP_INVITES_REQUIRED})
+                  </button>
+                )}
+
+                {recentInvited.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {recentInvited.map((num) => (
+                      <span
+                        key={num}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0B8040] bg-white border border-[#14BE61]/35 px-2.5 py-0.5 rounded-lg"
+                      >
+                        <CheckCircle2 className="w-3 h-3 shrink-0" />
+                        {num}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -689,11 +1132,11 @@ export function GalleryTab({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 bg-[#0C142A]/90 backdrop-blur-xs flex items-center justify-center p-4"
+          className="animate-fade-fast fixed inset-0 z-50 bg-[#0C142A]/92 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setLightboxPhoto(null)}
         >
           <div
-            className="relative max-w-4xl w-full bg-[#0C142A] rounded-2xl overflow-hidden border border-white/15 shadow-2xl"
+            className="animate-lightbox-in relative max-w-4xl w-full bg-[#0C142A] rounded-2xl overflow-hidden border border-white/15 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <button

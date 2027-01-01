@@ -75,17 +75,199 @@
   }
 }
 
+@keyframes masterShimmer {
+  0% {
+    transform: translateX(-140%) skewX(-18deg);
+  }
+  55%, 100% {
+    transform: translateX(140%) skewX(-18deg);
+  }
+}
+
+@keyframes sponsorMarquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes bannerGlowPulseDark {
+  0%, 100% {
+    border-color: rgba(20, 190, 97, 0.35);
+    box-shadow: 0 4px 14px -4px rgba(12, 20, 42, 0.25), 0 0 0 0 rgba(20, 190, 97, 0.14);
+  }
+  50% {
+    border-color: rgba(20, 190, 97, 0.85);
+    box-shadow: 0 8px 24px -6px rgba(12, 20, 42, 0.35), 0 0 18px 0 rgba(20, 190, 97, 0.28);
+  }
+}
+
+@keyframes bannerGlowPulseLight {
+  0%, 100% {
+    border-color: rgba(20, 190, 97, 0.28);
+    box-shadow: 0 2px 10px -4px rgba(12, 20, 42, 0.08), 0 0 0 0 rgba(20, 190, 97, 0.1);
+  }
+  50% {
+    border-color: rgba(20, 190, 97, 0.7);
+    box-shadow: 0 8px 22px -6px rgba(12, 20, 42, 0.12), 0 0 14px 0 rgba(20, 190, 97, 0.2);
+  }
+}
+
+@keyframes whatsappPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(20, 190, 97, 0.42);
+  }
+  50% {
+    transform: scale(1.03);
+    box-shadow: 0 0 0 7px rgba(20, 190, 97, 0);
+  }
+}
+
+@keyframes lightboxPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
 .animate-sheet-up {
   animation: sheetSlideUp 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-fade-fast {
-  animation: fadeInFast 0.16s ease-out forwards;
+  animation: fadeInFast 0.18s ease-out forwards;
+}
+
+.animate-lightbox-in {
+  animation: lightboxPopIn 0.26s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Patrocinador Master: reflexo diagonal contínuo */
+.card-master-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.card-master-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 60%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(20, 190, 97, 0.08) 32%,
+    rgba(255, 255, 255, 0.2) 50%,
+    rgba(20, 190, 97, 0.08) 68%,
+    transparent 100%
+  );
+  transform: translateX(-140%) skewX(-18deg);
+  animation: masterShimmer 4.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  pointer-events: none;
+  will-change: transform;
+}
+
+/* Carrossel contínuo de patrocinadores e apoiadores */
+.sponsor-marquee-viewport {
+  overflow: hidden;
+  width: 100%;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 32px,
+    #000 calc(100% - 32px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 32px,
+    #000 calc(100% - 32px),
+    transparent 100%
+  );
+}
+
+.sponsor-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: sponsorMarquee 30s linear infinite;
+  will-change: transform;
+}
+
+.sponsor-marquee-viewport:hover .sponsor-marquee-track,
+.sponsor-marquee-viewport:focus-within .sponsor-marquee-track,
+.sponsor-marquee-viewport:active .sponsor-marquee-track,
+.sponsor-marquee-track.is-paused {
+  animation-play-state: paused;
+}
+
+/* Banners Parcerias & Transmissão Ao Vivo */
+.banner-glow-pulse-dark {
+  animation: bannerGlowPulseDark 3.2s ease-in-out infinite;
+}
+
+.banner-glow-pulse-light {
+  animation: bannerGlowPulseLight 3.6s ease-in-out infinite;
+}
+
+.btn-whatsapp-pulse {
+  animation: whatsappPulse 2.8s ease-in-out infinite;
+}
+
+.btn-whatsapp-pulse:hover,
+.btn-whatsapp-pulse:focus-visible,
+.btn-whatsapp-pulse:active {
+  animation-play-state: paused;
+}
+
+/* Entrada suave ao rolar a Galeria */
+.reveal-up {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0);
+  transition-property: opacity, transform;
+  transition-duration: 0.48s, 0.48s;
+  transition-timing-function: ease-out, cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.reveal-up.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-sheet-up,
-  .animate-fade-fast {
+  .animate-fade-fast,
+  .animate-lightbox-in,
+  .banner-glow-pulse-dark,
+  .banner-glow-pulse-light,
+  .btn-whatsapp-pulse {
     animation: none;
+  }
+
+  .card-master-shimmer::after {
+    display: none;
+  }
+
+  .sponsor-marquee-viewport {
+    overflow-x: auto;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .sponsor-marquee-track {
+    animation: none;
+  }
+
+  .reveal-up {
+    opacity: 1;
+    transform: none;
+    transition: none;
   }
 }

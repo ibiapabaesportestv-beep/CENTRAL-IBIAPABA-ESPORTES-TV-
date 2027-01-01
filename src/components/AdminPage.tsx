@@ -10,6 +10,7 @@ import {
   Download,
   ExternalLink,
   Eye,
+  EyeOff,
   Lock,
   LogOut,
   MessageCircle,
@@ -108,6 +109,7 @@ export function AdminPage({
   // Login form state
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
 
@@ -438,14 +440,29 @@ export function AdminPage({
                 <span className="text-xs font-semibold text-[#182945] block mb-1">
                   Senha
                 </span>
-                <input
-                  type="password"
-                  required
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-sm text-[#0C142A] focus:outline-none focus:ring-2 focus:ring-[#14BE61]"
-                />
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full min-h-[44px] pl-3.5 pr-11 rounded-xl border border-slate-200 bg-slate-50 text-sm text-[#0C142A] focus:outline-none focus:ring-2 focus:ring-[#14BE61]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    title={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-[34px] min-h-[34px] rounded-lg text-[#505E70] hover:text-[#0C142A] hover:bg-slate-200/70 flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
               </label>
 
               {loginError && (

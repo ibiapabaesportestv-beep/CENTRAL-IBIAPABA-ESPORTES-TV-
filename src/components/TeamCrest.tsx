@@ -52,7 +52,7 @@ export function TeamCrest({team, size = 'md', className = ''}: TeamCrestProps) {
   if (validUrl && !imgFailed) {
     return (
       <div
-        className={`shrink-0 inline-flex items-center justify-center rounded-lg overflow-hidden ${className}`}
+        className={`shrink-0 inline-flex items-center justify-center rounded-lg overflow-hidden transition-all duration-300 ease-out hover:scale-105 active:scale-105 group-hover:scale-105 hover:drop-shadow-md ${className}`}
         style={{width: px, height: px}}
         aria-label={`Escudo do ${team.shortName}`}
       >
@@ -74,7 +74,7 @@ export function TeamCrest({team, size = 'md', className = ''}: TeamCrestProps) {
 
   return (
     <div
-      className={`shrink-0 inline-flex items-center justify-center ${className}`}
+      className={`shrink-0 inline-flex items-center justify-center transition-all duration-300 ease-out hover:scale-105 active:scale-105 group-hover:scale-105 hover:drop-shadow-md ${className}`}
       style={{width: px, height: px}}
       aria-label={`Escudo do ${team.shortName}`}
       role="img"

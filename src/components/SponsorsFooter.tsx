@@ -98,6 +98,8 @@ export function SponsorsFooter({
   lastUpdated,
   onOpenAdmin,
 }: SponsorsFooterProps) {
+  const [pausedGroup, setPausedGroup] = useState<string | null>(null);
+
   const activeSponsors = useMemo(() => {
     return sponsors.filter((s) => {
       if (selectedChampionship === 'todos' || !s.championshipId) return true;
@@ -159,117 +161,175 @@ export function SponsorsFooter({
           </div>
         ) : (
           <div className="space-y-5">
-            {sponsorGroups.map((group) => (
-              <div key={group.category} className="space-y-3">
-                <div className="flex items-center gap-2">
-                  {group.isMaster && (
-                    <Award className="w-4 h-4 text-[#0B8040] shrink-0" aria-hidden="true" />
-                  )}
-                  <h4
-                    className={`font-display text-lg font-bold tracking-tight ${
-                      group.isMaster ? 'text-[#0B8040]' : 'text-[#182945]'
-                    }`}
-                  >
-                    {group.category}
-                  </h4>
-                  <span className="h-px flex-1 bg-slate-200" aria-hidden="true" />
-                </div>
+            {sponsorGroups.map((group) => {
+              const shouldMarquee = !group.isMaster && group.items.length >= 2;
+              // Garante preenchimento contínuo mesmo com poucos patrocinadores no desktop
+              const repeatPerHalf = shouldMarquee
+                ? Math.max(1, Math.ceil(4 / group.items.length))
+                : 1;
+              const marqueeHalf = shouldMarquee
+                ? Array.from({length: repeatPerHalf}).flatMap((_, rIdx) =>
+                    group.items.map((sponsor) => ({
+                      key: `${sponsor.id}-r${rIdx}`,
+                      sponsor,
+                    }))
+                  )
+                : [];
 
+              const renderSponsorCard = (
+                sponsor: Sponsor,
+                key: string,
+                extraClass = '',
+                ariaHidden = false
+              ) => (
                 <div
-                  className={
+                  key={key}
+                  aria-hidden={ariaHidden || undefined}
+                  className={`rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 transition-all duration-300 ${
                     group.isMaster
-                      ? 'grid grid-cols-1 md:grid-cols-2 gap-4'
-                      : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5'
-                  }
+                      ? 'card-master-shimmer bg-[#0C142A] text-white border border-[#14BE61]/45 shadow-md hover:-translate-y-0.5 hover:shadow-xl hover:border-[#14BE61]/80'
+                      : 'bg-white text-[#0C142A] border border-slate-200/80 hover:border-[#14BE61]/60 hover:shadow-md hover:-translate-y-0.5'
+                  } ${extraClass}`}
                 >
-                  {group.items.map((sponsor) => (
-                    <div
-                      key={sponsor.id}
-                      className={`rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 transition-all ${
-                        group.isMaster
-                          ? 'bg-[#0C142A] text-white border border-[#14BE61]/45 shadow-sm'
-                          : 'bg-white text-[#0C142A] border border-slate-200/80 hover:border-[#14BE61]/50'
-                      }`}
-                    >
-                      <div className="flex items-center gap-4 min-w-0">
-                        <SponsorLogo
-                          name={sponsor.name}
-                          logoUrl={sponsor.logoUrl}
-                          isMaster={group.isMaster}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p
-                            className={`text-[11px] font-bold uppercase tracking-wider ${
-                              group.isMaster ? 'text-[#14BE61]' : 'text-[#0B8040]'
-                            }`}
-                          >
-                            {sponsor.category}
-                          </p>
-                          <p
-                            className={`font-display text-xl sm:text-2xl font-extrabold leading-tight mt-0.5 truncate ${
-                              group.isMaster ? 'text-white' : 'text-[#0C142A]'
-                            }`}
-                          >
-                            {sponsor.name}
-                          </p>
-                        </div>
-                      </div>
+                  <div className="flex items-center gap-4 min-w-0">
+                    <SponsorLogo
+                      name={sponsor.name}
+                      logoUrl={sponsor.logoUrl}
+                      isMaster={group.isMaster}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className={`text-[11px] font-bold uppercase tracking-wider ${
+                          group.isMaster ? 'text-[#14BE61]' : 'text-[#0B8040]'
+                        }`}
+                      >
+                        {sponsor.category}
+                      </p>
+                      <p
+                        className={`font-display text-xl sm:text-2xl font-extrabold leading-tight mt-0.5 truncate ${
+                          group.isMaster ? 'text-white' : 'text-[#0C142A]'
+                        }`}
+                      >
+                        {sponsor.name}
+                      </p>
+                    </div>
+                  </div>
 
-                      {(sponsor.whatsappUrl || sponsor.instagramUrl || sponsor.websiteUrl) && (
-                        <div className="flex flex-wrap gap-2 pt-1">
-                          {sponsor.whatsappUrl && (
-                            <a
-                              href={sponsor.whatsappUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
-                                group.isMaster
-                                  ? 'bg-[#14BE61] hover:bg-[#19d16c] text-[#0C142A]'
-                                  : 'bg-[#0B8040] hover:bg-[#096b35] text-white'
-                              }`}
-                            >
-                              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-                              WhatsApp
-                            </a>
-                          )}
-                          {sponsor.instagramUrl && (
-                            <a
-                              href={sponsor.instagramUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                                group.isMaster
-                                  ? 'bg-[#182945] hover:bg-[#24395c] text-white border border-white/10'
-                                  : 'bg-[#EFF3F7] hover:bg-slate-200 text-[#0C142A]'
-                              }`}
-                            >
-                              <Instagram className="w-3.5 h-3.5 shrink-0" />
-                              Instagram
-                            </a>
-                          )}
-                          {sponsor.websiteUrl && (
-                            <a
-                              href={sponsor.websiteUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
-                                group.isMaster
-                                  ? 'bg-white/10 hover:bg-white/20 text-white'
-                                  : 'bg-white border border-slate-200 hover:bg-slate-50 text-[#182945]'
-                              }`}
-                            >
-                              <Globe className="w-3.5 h-3.5 shrink-0" />
-                              Site
-                              <ExternalLink className="w-3 h-3 opacity-75" />
-                            </a>
-                          )}
-                        </div>
+                  {(sponsor.whatsappUrl || sponsor.instagramUrl || sponsor.websiteUrl) && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {sponsor.whatsappUrl && (
+                        <a
+                          href={sponsor.whatsappUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          tabIndex={ariaHidden ? -1 : undefined}
+                          className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                            group.isMaster
+                              ? 'bg-[#14BE61] hover:bg-[#19d16c] text-[#0C142A]'
+                              : 'bg-[#0B8040] hover:bg-[#096b35] text-white'
+                          }`}
+                        >
+                          <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                          WhatsApp
+                        </a>
+                      )}
+                      {sponsor.instagramUrl && (
+                        <a
+                          href={sponsor.instagramUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          tabIndex={ariaHidden ? -1 : undefined}
+                          className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                            group.isMaster
+                              ? 'bg-[#182945] hover:bg-[#24395c] text-white border border-white/10'
+                              : 'bg-[#EFF3F7] hover:bg-slate-200 text-[#0C142A]'
+                          }`}
+                        >
+                          <Instagram className="w-3.5 h-3.5 shrink-0" />
+                          Instagram
+                        </a>
+                      )}
+                      {sponsor.websiteUrl && (
+                        <a
+                          href={sponsor.websiteUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          tabIndex={ariaHidden ? -1 : undefined}
+                          className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                            group.isMaster
+                              ? 'bg-white/10 hover:bg-white/20 text-white'
+                              : 'bg-white border border-slate-200 hover:bg-slate-50 text-[#182945]'
+                          }`}
+                        >
+                          <Globe className="w-3.5 h-3.5 shrink-0" />
+                          Site
+                          <ExternalLink className="w-3 h-3 opacity-75" />
+                        </a>
                       )}
                     </div>
-                  ))}
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+
+              return (
+                <div key={group.category} className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    {group.isMaster && (
+                      <Award className="w-4 h-4 text-[#0B8040] shrink-0" aria-hidden="true" />
+                    )}
+                    <h4
+                      className={`font-display text-lg font-bold tracking-tight ${
+                        group.isMaster ? 'text-[#0B8040]' : 'text-[#182945]'
+                      }`}
+                    >
+                      {group.category}
+                    </h4>
+                    <span className="h-px flex-1 bg-slate-200" aria-hidden="true" />
+                  </div>
+
+                  {shouldMarquee ? (
+                    <div
+                      className="sponsor-marquee-viewport py-1"
+                      onTouchStart={() => setPausedGroup(group.category)}
+                      onTouchEnd={() => setPausedGroup(null)}
+                      onTouchCancel={() => setPausedGroup(null)}
+                    >
+                      <div
+                        className={`sponsor-marquee-track ${
+                          pausedGroup === group.category ? 'is-paused' : ''
+                        }`}
+                      >
+                        {marqueeHalf.map(({key, sponsor}) =>
+                          renderSponsorCard(
+                            sponsor,
+                            `a-${key}`,
+                            'w-[268px] sm:w-[300px] shrink-0 mr-3.5'
+                          )
+                        )}
+                        {marqueeHalf.map(({key, sponsor}) =>
+                          renderSponsorCard(
+                            sponsor,
+                            `b-${key}`,
+                            'w-[268px] sm:w-[300px] shrink-0 mr-3.5',
+                            true
+                          )
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      className={
+                        group.isMaster
+                          ? 'grid grid-cols-1 md:grid-cols-2 gap-4'
+                          : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5'
+                      }
+                    >
+                      {group.items.map((sponsor) => renderSponsorCard(sponsor, sponsor.id))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </section>
@@ -296,10 +356,10 @@ export function SponsorsFooter({
               return (
                 <div
                   key={callout.id}
-                  className={`rounded-2xl overflow-hidden p-5 sm:p-6 flex flex-col justify-between gap-5 shadow-sm ${
+                  className={`rounded-2xl overflow-hidden p-5 sm:p-6 flex flex-col justify-between gap-5 transition-all duration-300 hover:-translate-y-0.5 ${
                     isBroadcast
-                      ? 'bg-gradient-to-br from-[#0C142A] via-[#13223e] to-[#0C142A] text-white border border-[#14BE61]/35'
-                      : 'bg-white text-[#0C142A] border border-slate-200/90'
+                      ? 'banner-glow-pulse-dark bg-gradient-to-br from-[#0C142A] via-[#13223e] to-[#0C142A] text-white border border-[#14BE61]/40'
+                      : 'banner-glow-pulse-light bg-white text-[#0C142A] border border-[#14BE61]/30'
                   }`}
                 >
                   <div className="space-y-2.5">
@@ -349,10 +409,10 @@ export function SponsorsFooter({
                         href={callout.whatsappUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className={`min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors ${
+                        className={`btn-whatsapp-pulse min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors ${
                           isBroadcast
                             ? 'bg-[#14BE61] hover:bg-[#19d16c] text-[#0C142A]'
-                            : 'bg-[#0C142A] hover:bg-[#182945] text-white'
+                            : 'bg-[#0B8040] hover:bg-[#096b35] text-white'
                         }`}
                       >
                         <MessageCircle className="w-4 h-4 shrink-0" />

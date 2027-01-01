@@ -9,6 +9,7 @@ import {
 import type {Team} from '../types';
 import {submitRegistrationToAppsScript} from '../config/sheets';
 import {createUserRegistration, type UserProfileRole} from '../services/analytics';
+import {markUserAsRegistered} from '../utils/galleryQuota';
 
 interface RegisterTabProps {
   teams: Team[];
@@ -68,6 +69,8 @@ export function RegisterTab({
       }).catch(() => {
         // Best-effort sync; Firestore registration is already saved
       });
+      // Mark visitor as registered locally to unlock unlimited Gallery uploads
+      markUserAsRegistered();
       setSubmittedName(name.trim());
       setName('');
       setEmail('');

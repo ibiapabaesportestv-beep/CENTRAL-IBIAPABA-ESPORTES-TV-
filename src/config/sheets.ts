@@ -205,6 +205,57 @@ export async function sendGalleryPhotoToAppsScript(
   });
 }
 
+/**
+ * Extrai o primeiro @ digitado pelo usuário ignorando @ibiapabaesportestv.
+ */
+export function getPrimaryInstagramHandle(raw: string): string | null {
+  const officialKey = OFFICIAL_INSTAGRAM_HANDLE.replace(/^@/, '').toLowerCase();
+  const tokens = normalizeInstagramTags(raw, false)
+    .split(/\s+/)
+    .filter(Boolean);
+  for (const token of tokens) {
+    const key = token.replace(/^@/, '').toLowerCase();
+    if (key && key !== officialKey) {
+      return `@${key}`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Conta quantas linhas da aba Galeria (qualquer status) já contêm o @ informado
+ * na coluna instagram_marcacoes (leitura direta sem cache).
+ */
+export async function countGalleryPhotosByHandle(handle: string): Promise<number> {
+  const target = handle.trim().replace(/^@+/, '').toLowerCase();
+  if (!target) return 0;
+
+  try {
+    const rows = await fetchSheetRows(GOOGLE_SHEET_TABS.galeria);
+    let count = 0;
+    for (const r of rows) {
+      const rawTags =
+        cell(r, 'instagram_marcacoes') ||
+        cell(r, 'marcacoes_instagram') ||
+        cell(r, 'instagram') ||
+        cell(r, 'arrobas');
+      if (!rawTags) continue;
+      const normalized = normalizeInstagramTags(rawTags, false);
+      const handles = normalized
+        .split(/\s+/)
+        .map((t) => t.replace(/^@+/, '').toLowerCase())
+        .filter(Boolean);
+      if (handles.includes(target)) {
+        count += 1;
+      }
+    }
+    return count;
+  } catch {
+    // Se a checagem remota falhar temporariamente, mantém a trava local do navegador
+    return 0;
+  }
+}
+
 function normalizeKey(raw: string): string {
   return raw
     .replace(/^\uFEFF/, '')

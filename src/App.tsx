@@ -598,6 +598,7 @@ export default function App() {
                 isAdmin={isAdminUser}
                 isRefreshing={isRefreshing}
                 onRefresh={handleRefresh}
+                onNavigateToRegister={() => handleChangeTab('cadastro')}
               />
             )}
 
