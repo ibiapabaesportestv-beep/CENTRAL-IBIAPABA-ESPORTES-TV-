@@ -212,10 +212,7 @@ export function GalleryTab({
   const [compressing, setCompressing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [successInfo, setSuccessInfo] = useState<{
-    message: string;
-    unconfigured: boolean;
-  } | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Close modals with ESC
@@ -247,7 +244,7 @@ export function GalleryTab({
     setInstagramTagsInput('');
     setCompressed(null);
     setFormError(null);
-    setSuccessInfo(null);
+    setSuccessMessage(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
@@ -258,7 +255,7 @@ export function GalleryTab({
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     setFormError(null);
-    setSuccessInfo(null);
+    setSuccessMessage(null);
     const file = e.target.files?.[0];
     if (!file) {
       setCompressed(null);
@@ -306,25 +303,22 @@ export function GalleryTab({
 
     setSubmitting(true);
     try {
-      const result = await sendGalleryPhotoToAppsScript({
+      await sendGalleryPhotoToAppsScript({
         author: trimmedAuthor,
         profile: isAdmin ? 'Admin' : 'Torcedor',
         caption: trimmedCaption,
         instagramTags: finalInstagramTags,
         imageBase64: compressed.base64,
-        fileType: compressed.fileType,
+        fileType: 'image/jpeg',
       });
 
       const confirmationMessage = isAdmin
         ? 'Foto enviada com sucesso como Admin! Ela entra aprovada na hora na galeria.'
         : 'Foto enviada com sucesso! Ela aparecerá na galeria assim que for aprovada pelo administrador.';
 
-      setSuccessInfo({
-        message: confirmationMessage,
-        unconfigured: !result.sent,
-      });
+      setSuccessMessage(confirmationMessage);
 
-      if (result.sent && isAdmin) {
+      if (isAdmin) {
         window.setTimeout(() => onRefresh(), 1500);
       }
     } catch {
@@ -474,17 +468,12 @@ export function GalleryTab({
             </div>
 
             <div className="p-5 overflow-y-auto">
-              {successInfo ? (
+              {successMessage ? (
                 <div className="rounded-2xl bg-[#14BE61]/12 border border-[#14BE61]/40 p-6 text-center space-y-3">
                   <CheckCircle2 className="w-10 h-10 text-[#0B8040] mx-auto" />
                   <p className="text-sm font-bold text-[#0C142A] leading-relaxed">
-                    {successInfo.message}
+                    {successMessage}
                   </p>
-                  {successInfo.unconfigured && (
-                    <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3 leading-relaxed">
-                      Aviso: o envio automático ainda está sendo ativado pelo administrador do portal.
-                    </p>
-                  )}
                   <div className="flex flex-wrap justify-center gap-2 pt-2">
                     <button
                       type="button"

@@ -56,10 +56,17 @@ export const SHEET_SYNC_CONFIG = {
 const DEFAULT_APPS_SCRIPT_DEPLOYMENT_ID =
   'AKfycbytECb39BktZvssF1BaeNKyjj9iUAvio5fbLdUZW_2UNdKL2RpzjobGtC__nvdhdVcZ';
 
-export const GOOGLE_APPS_SCRIPT_WEBAPP_URL = (
-  import.meta.env.VITE_GOOGLE_APPS_SCRIPT_URL ||
-  `https://script.google.com/macros/s/${DEFAULT_APPS_SCRIPT_DEPLOYMENT_ID}/exec`
-).trim();
+const DEFAULT_APPS_SCRIPT_URL = `https://script.google.com/macros/s/${DEFAULT_APPS_SCRIPT_DEPLOYMENT_ID}/exec`;
+
+function resolveAppsScriptUrl(): string {
+  const envUrl = (import.meta.env.VITE_GOOGLE_APPS_SCRIPT_URL ?? '').trim();
+  if (envUrl && isValidAppsScriptUrl(envUrl)) {
+    return envUrl;
+  }
+  return DEFAULT_APPS_SCRIPT_URL;
+}
+
+export const GOOGLE_APPS_SCRIPT_WEBAPP_URL = resolveAppsScriptUrl();
 
 export interface SheetRegistrationPayload {
   name: string;
@@ -177,11 +184,7 @@ export interface GalleryUploadPayload {
 
 export async function sendGalleryPhotoToAppsScript(
   payload: GalleryUploadPayload
-): Promise<{sent: boolean; reason?: 'unconfigured'}> {
-  if (!isValidAppsScriptUrl(GOOGLE_APPS_SCRIPT_WEBAPP_URL)) {
-    return {sent: false, reason: 'unconfigured'};
-  }
-
+): Promise<void> {
   const normalizedTags = normalizeInstagramTags(payload.instagramTags, true);
 
   await fetch(GOOGLE_APPS_SCRIPT_WEBAPP_URL, {
@@ -197,11 +200,9 @@ export async function sendGalleryPhotoToAppsScript(
       legenda: payload.caption.trim(),
       instagram_marcacoes: normalizedTags,
       imagemBase64: payload.imageBase64,
-      tipoArquivo: payload.fileType,
+      tipoArquivo: 'image/jpeg',
     }),
   });
-
-  return {sent: true};
 }
 
 function normalizeKey(raw: string): string {
