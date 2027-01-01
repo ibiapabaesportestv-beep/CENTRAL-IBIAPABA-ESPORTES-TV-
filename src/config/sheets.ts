@@ -50,12 +50,15 @@ export const SHEET_SYNC_CONFIG = {
 };
 
 /**
- * URL do Web App do Google Apps Script para gravar novos cadastros na planilha.
- * Configure via variável de ambiente VITE_GOOGLE_APPS_SCRIPT_URL ou cole aqui a URL
- * completa no formato https://script.google.com/macros/s/<ID>/exec.
+ * URL do Web App do Google Apps Script para gravar fotos da Galeria,
+ * novos cadastros e métricas diretamente na planilha oficial.
  */
+const DEFAULT_APPS_SCRIPT_DEPLOYMENT_ID =
+  'AKfycbytECb39BktZvssF1BaeNKyjj9iUAvio5fbLdUZW_2UNdKL2RpzjobGtC__nvdhdVcZ';
+
 export const GOOGLE_APPS_SCRIPT_WEBAPP_URL = (
-  import.meta.env.VITE_GOOGLE_APPS_SCRIPT_URL ?? ''
+  import.meta.env.VITE_GOOGLE_APPS_SCRIPT_URL ||
+  `https://script.google.com/macros/s/${DEFAULT_APPS_SCRIPT_DEPLOYMENT_ID}/exec`
 ).trim();
 
 export interface SheetRegistrationPayload {

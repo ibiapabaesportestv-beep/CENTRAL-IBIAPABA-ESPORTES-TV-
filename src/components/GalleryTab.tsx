@@ -34,10 +34,10 @@ interface CompressedImageData {
   sizeKb: number;
 }
 
-const MAX_DIMENSION = 1000;
-const JPEG_QUALITY = 0.82;
+const MAX_WIDTH = 1600;
+const JPEG_QUALITY = 0.9;
 
-function compressImageToMax1000px(file: File): Promise<CompressedImageData> {
+function compressImageForUpload(file: File): Promise<CompressedImageData> {
   return new Promise((resolve, reject) => {
     if (!file.type.startsWith('image/')) {
       reject(new Error('Selecione um arquivo de imagem válido (JPG, PNG ou WebP).'));
@@ -59,14 +59,9 @@ function compressImageToMax1000px(file: File): Promise<CompressedImageData> {
 
         let targetW = srcW;
         let targetH = srcH;
-        if (srcW > MAX_DIMENSION || srcH > MAX_DIMENSION) {
-          if (srcW >= srcH) {
-            targetW = MAX_DIMENSION;
-            targetH = Math.round((srcH * MAX_DIMENSION) / srcW);
-          } else {
-            targetH = MAX_DIMENSION;
-            targetW = Math.round((srcW * MAX_DIMENSION) / srcH);
-          }
+        if (srcW > MAX_WIDTH) {
+          targetW = MAX_WIDTH;
+          targetH = Math.round((srcH * MAX_WIDTH) / srcW);
         }
 
         const canvas = document.createElement('canvas');
@@ -84,8 +79,7 @@ function compressImageToMax1000px(file: File): Promise<CompressedImageData> {
 
         const fileType = 'image/jpeg';
         const dataUrl = canvas.toDataURL(fileType, JPEG_QUALITY);
-        const commaIdx = dataUrl.indexOf(',');
-        const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+        const base64 = dataUrl.replace(/^data:image\/[^;]+;base64,/, '');
         const sizeKb = Math.max(1, Math.round((base64.length * 0.75) / 1024));
 
         resolve({
@@ -273,7 +267,7 @@ export function GalleryTab({
 
     setCompressing(true);
     try {
-      const result = await compressImageToMax1000px(file);
+      const result = await compressImageForUpload(file);
       setCompressed(result);
     } catch (err) {
       setCompressed(null);
@@ -565,7 +559,7 @@ export function GalleryTab({
 
                   <div>
                     <span className="text-xs font-semibold text-[#182945] block mb-1.5">
-                      Imagem * (otimizada automaticamente até 1000px)
+                      Imagem * (otimizada automaticamente até 1600px)
                     </span>
                     <input
                       ref={fileInputRef}

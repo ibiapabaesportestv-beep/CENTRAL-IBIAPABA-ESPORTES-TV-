@@ -310,7 +310,7 @@ async function createServer() {
         }
         const patched = result.code.replace(
           'transport.connect(createHMRHandler(handleMessage));',
-          '/* HMR WebSocket disabled in single-port preview environment */'
+          'transport.send = async () => {}; transport.invoke = async () => undefined; /* HMR WebSocket disabled in single-port preview environment */'
         );
         res.setHeader('Cache-Control', 'no-cache');
         res.type('application/javascript').send(patched);
