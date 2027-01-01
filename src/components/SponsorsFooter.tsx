@@ -5,6 +5,7 @@ import {
   Globe,
   Handshake,
   Instagram,
+  Lock,
   MessageCircle,
   Radio,
 } from 'lucide-react';
@@ -15,6 +16,7 @@ interface SponsorsFooterProps {
   contactCallouts: ContactCallout[];
   selectedChampionship: string;
   dataSource: DataSourceStatus;
+  onOpenAdmin?: () => void;
 }
 
 const RESERVED_SLOTS = [1, 2, 3, 4];
@@ -80,6 +82,7 @@ export function SponsorsFooter({
   contactCallouts,
   selectedChampionship,
   dataSource,
+  onOpenAdmin,
 }: SponsorsFooterProps) {
   const activeSponsors = useMemo(() => {
     return sponsors.filter((s) => {
@@ -367,15 +370,27 @@ export function SponsorsFooter({
       )}
 
       {/* Bottom attribution */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-4 text-xs text-slate-500 border-t border-slate-200/70">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-4 text-xs text-slate-500 border-t border-slate-200/70">
         <span>Central Ibiapaba Esportes TV · Futebol amador e regional</span>
-        <span>
-          {dataSource === 'sheets'
-            ? 'Dados sincronizados ao vivo via Google Planilhas'
-            : dataSource === 'error'
-              ? 'Erro ao sincronizar com o Google Planilhas'
-              : 'Aguardando configuração do Google Planilhas'}
-        </span>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <span>
+            {dataSource === 'sheets'
+              ? 'Dados sincronizados ao vivo via Google Planilhas'
+              : dataSource === 'error'
+                ? 'Erro ao sincronizar com o Google Planilhas'
+                : 'Aguardando configuração do Google Planilhas'}
+          </span>
+          {onOpenAdmin && (
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#505E70] hover:text-[#0C142A] transition-colors cursor-pointer"
+            >
+              <Lock className="w-3 h-3" />
+              Acesso Admin
+            </button>
+          )}
+        </div>
       </div>
     </footer>
   );

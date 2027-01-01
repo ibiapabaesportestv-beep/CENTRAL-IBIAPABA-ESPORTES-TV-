@@ -1,0 +1,135 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net — deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedEmail()
+        && request.auth.token.email.lower() == 'ibiapabaesportestv@gmail.com';
+    }
+
+    function adminDocIdFromEmail(email) {
+      return email.lower().replace('[^a-z0-9]', '_');
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin()
+        || (
+          isVerifiedEmail()
+          && exists(/databases/$(database)/documents/admins/$(adminDocIdFromEmail(request.auth.token.email)))
+        );
+    }
+
+    function isValidMetrics(data) {
+      return data.keys().hasAll(['siteVisits', 'appInstalls', 'updatedAt'])
+        && data.keys().hasOnly(['siteVisits', 'appInstalls', 'updatedAt'])
+        && data.siteVisits is int
+        && data.siteVisits >= 0
+        && data.appInstalls is int
+        && data.appInstalls >= 0
+        && data.updatedAt == request.time;
+    }
+
+    function isValidRegistration(data) {
+      return data.keys().hasAll(['name', 'email', 'phone', 'favoriteTeam', 'profile', 'createdAt'])
+        && data.keys().hasOnly(['name', 'email', 'phone', 'favoriteTeam', 'profile', 'createdAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.phone is string && data.phone.size() >= 8 && data.phone.size() <= 25
+        && data.phone.matches('^[0-9+()\\-\\s]+$')
+        && data.favoriteTeam is string && data.favoriteTeam.size() >= 1 && data.favoriteTeam.size() <= 120
+        && data.profile is string && data.profile in ['Torcedor', 'Jogador', 'Dirigente']
+        && data.createdAt == request.time;
+    }
+
+    function isValidAdminDoc(data) {
+      return data.keys().hasAll(['email', 'name', 'role', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['email', 'name', 'role', 'addedBy', 'createdAt'])
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 160
+        && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.role is string && data.role in ['administrador', 'editor']
+        && data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 160
+        && data.createdAt is timestamp;
+    }
+
+    // Aggregate non-PII site metrics (visits and PWA installs)
+    match /metrics/site {
+      allow get: if true;
+      allow list: if false;
+      allow create: if isValidMetrics(incoming())
+        && incoming().siteVisits <= 1
+        && incoming().appInstalls <= 1;
+      allow update: if isValidMetrics(incoming()) && (
+        isAdmin()
+        || (
+          incoming().diff(existing()).affectedKeys().hasOnly(['siteVisits', 'updatedAt'])
+          && incoming().siteVisits == existing().siteVisits + 1
+          && incoming().appInstalls == existing().appInstalls
+        )
+        || (
+          incoming().diff(existing()).affectedKeys().hasOnly(['appInstalls', 'updatedAt'])
+          && incoming().appInstalls == existing().appInstalls + 1
+          && incoming().siteVisits == existing().siteVisits
+        )
+      );
+      allow delete: if false;
+    }
+
+    // User registrations (contains PII — strictly admin-only read/list/delete)
+    match /registrations/{registrationId} {
+      allow get: if isValidId(registrationId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(registrationId) && isValidRegistration(incoming());
+      allow update: if false;
+      allow delete: if isValidId(registrationId) && isAdmin();
+    }
+
+    // Allowed administrators managed inside /admin
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(adminId)
+        && isValidAdminDoc(incoming())
+        && incoming().createdAt == request.time
+        && adminId == adminDocIdFromEmail(incoming().email)
+        && isAdmin();
+      allow update: if isValidId(adminId)
+        && isValidAdminDoc(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().email == existing().email
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role'])
+        && isAdmin();
+      allow delete: if isValidId(adminId)
+        && isAdmin()
+        && existing().email.lower() != 'ibiapabaesportestv@gmail.com';
+    }
+  }
+}

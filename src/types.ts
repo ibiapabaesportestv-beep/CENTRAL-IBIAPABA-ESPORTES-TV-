@@ -1,4 +1,4 @@
-export type TabId = 'jogos' | 'classificacao' | 'destaques' | 'cartoes' | 'times';
+export type TabId = 'jogos' | 'classificacao' | 'destaques' | 'cartoes' | 'times' | 'cadastro';
 
 export type HighlightSubTab = 'artilharia' | 'goleiros' | 'craques';
 

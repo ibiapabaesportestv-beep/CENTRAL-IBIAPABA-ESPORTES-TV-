@@ -1,20 +1,29 @@
-import {useEffect, useMemo, useState} from 'react';
-import {AlertCircle, Download, RefreshCw, Search, Table2, X} from 'lucide-react';
+import {useCallback, useEffect, useMemo, useState} from 'react';
+import {AlertCircle, Check, Download, RefreshCw, Search, Share2, Table2, X} from 'lucide-react';
+import {AdminPage} from './components/AdminPage';
 import {BottomNav, NAV_ITEMS} from './components/BottomNav';
 import {DisciplineTab} from './components/DisciplineTab';
 import {HighlightsTab} from './components/HighlightsTab';
 import {MatchDetailModal} from './components/MatchDetailModal';
 import {MatchesTab} from './components/MatchesTab';
 import {OfflineIndicator, PWAInstallBanner, PWAInstallModal} from './components/PWAInstallPrompt';
+import {RegisterTab} from './components/RegisterTab';
 import {SponsorsFooter} from './components/SponsorsFooter';
 import {StandingsTab} from './components/StandingsTab';
 import {TeamsTab} from './components/TeamsTab';
 import {getEmptyLeagueData, hasConfiguredSheets, loadLeagueData} from './config/sheets';
 import {PITCH_BANNER_URL} from './data/mockData';
 import {usePWAInstall} from './hooks/usePWAInstall';
+import {trackAppInstall, trackSiteVisitOncePerSession} from './services/analytics';
 import type {ChampionshipFilter, LeagueData, Match, TabId} from './types';
 
+function isAdminPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.pathname.replace(/\/+$/, '') === '/admin';
+}
+
 export default function App() {
+  const [showAdmin, setShowAdmin] = useState<boolean>(() => isAdminPath());
   const [data, setData] = useState<LeagueData>(() => getEmptyLeagueData());
   const [isLoading, setIsLoading] = useState<boolean>(() => hasConfiguredSheets());
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -24,8 +33,48 @@ export default function App() {
   const [selectedMatch, setSelectedMatch] = useState<Match | null>(null);
   const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
   const [showInstallModal, setShowInstallModal] = useState(false);
+  const [shareToast, setShareToast] = useState<string | null>(null);
 
   const {isInstalled, isInstallable, install} = usePWAInstall();
+
+  // Sync /admin SPA route with browser history
+  useEffect(() => {
+    const handlePopState = () => {
+      setShowAdmin(isAdminPath());
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const navigateToAdmin = useCallback(() => {
+    if (window.location.pathname !== '/admin') {
+      window.history.pushState({}, '', '/admin');
+    }
+    setShowAdmin(true);
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  }, []);
+
+  const navigateToPortal = useCallback(() => {
+    if (window.location.pathname === '/admin') {
+      window.history.pushState({}, '', '/');
+    }
+    setShowAdmin(false);
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  }, []);
+
+  // Track real site visit once per session
+  useEffect(() => {
+    void trackSiteVisitOncePerSession();
+  }, []);
+
+  // Track native appinstalled event once confirmed
+  useEffect(() => {
+    const onInstalled = () => {
+      void trackAppInstall();
+    };
+    window.addEventListener('appinstalled', onInstalled);
+    return () => window.removeEventListener('appinstalled', onInstalled);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -64,6 +113,38 @@ export default function App() {
       window.setTimeout(() => setIsRefreshing(false), 300);
     }
   };
+
+  const showToastMessage = useCallback((msg: string) => {
+    setShareToast(msg);
+    window.setTimeout(() => {
+      setShareToast((prev) => (prev === msg ? null : prev));
+    }, 3000);
+  }, []);
+
+  const handleShareSite = useCallback(async () => {
+    const shareUrl = window.location.href;
+    const shareData = {
+      title: 'Central Ibiapaba Esportes TV',
+      text: 'Acompanhe jogos, classificação, artilharia, goleiros, cartões e elencos dos campeonatos regionais na Central Ibiapaba Esportes TV!',
+      url: shareUrl,
+    };
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share(shareData);
+        return;
+      } catch (err) {
+        if ((err as {name?: string})?.name === 'AbortError') return;
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(`${shareData.text} ${shareUrl}`);
+      showToastMessage('Link copiado! Agora é só colar no WhatsApp.');
+    } catch {
+      showToastMessage(`Copie este link: ${shareUrl}`);
+    }
+  }, [showToastMessage]);
 
   const teamsMap = useMemo(
     () => new Map(data.teams.map((t) => [t.id, t])),
@@ -119,6 +200,7 @@ export default function App() {
   };
 
   const handleHeaderInstall = async () => {
+    void trackAppInstall();
     if (isInstallable) {
       const accepted = await install();
       if (!accepted) setShowInstallModal(true);
@@ -127,13 +209,17 @@ export default function App() {
     }
   };
 
+  if (showAdmin) {
+    return <AdminPage leagueData={data} onBackToPortal={navigateToPortal} />;
+  }
+
   const bannerSrc = activeChamp?.bannerImage || PITCH_BANNER_URL;
 
   return (
     <div className="min-h-screen bg-[#EFF3F7] text-[#0C142A] flex flex-col">
-      {/* Compact Sticky Top Bar (<= 54px on mobile) */}
+      {/* Compact Sticky Top Bar */}
       <header className="sticky top-0 z-30 bg-[#0C142A] text-white border-b border-[#182945] pt-safe">
-        <div className="max-w-6xl mx-auto px-4 h-[54px] flex items-center justify-between gap-4 sm:gap-6">
+        <div className="max-w-6xl mx-auto px-3 sm:px-4 h-[54px] flex items-center justify-between gap-2 sm:gap-5">
           {/* Brand wordmark with official logo */}
           <button
             type="button"
@@ -141,7 +227,7 @@ export default function App() {
               setSelectedTeamId(null);
               setActiveTab('jogos');
             }}
-            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer min-w-0"
           >
             <div className="w-9 h-9 rounded-lg bg-[#0C142A] border border-white/10 overflow-hidden flex items-center justify-center shrink-0">
               <img
@@ -150,7 +236,7 @@ export default function App() {
                 className="w-full h-full object-contain scale-[1.55]"
               />
             </div>
-            <span className="font-display text-lg sm:text-2xl font-extrabold tracking-tight leading-none text-white truncate max-w-[195px] sm:max-w-none">
+            <span className="font-display text-base sm:text-xl font-extrabold tracking-tight leading-none text-white truncate max-w-[140px] sm:max-w-none">
               Central Ibiapaba Esportes TV
             </span>
           </button>
@@ -158,7 +244,7 @@ export default function App() {
           {/* Desktop horizontal nav */}
           <nav
             aria-label="Navegação principal"
-            className="hidden lg:flex items-center gap-6 h-full"
+            className="hidden lg:flex items-center gap-5 h-full"
           >
             {NAV_ITEMS.map(({id, label}) => {
               const active = activeTab === id;
@@ -172,7 +258,7 @@ export default function App() {
                     active ? 'text-[#14BE61]' : 'text-[#A0ACB5] hover:text-white'
                   }`}
                 >
-                  {label}
+                  {id === 'cartoes' ? 'Cartões' : id === 'times' ? 'Times' : label}
                   {active && (
                     <span className="absolute bottom-0 left-0 right-0 h-[3px] bg-[#14BE61] rounded-t-full" />
                   )}
@@ -181,16 +267,27 @@ export default function App() {
             })}
           </nav>
 
-          {/* Single primary header action */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Header actions: Share + Install/Refresh */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleShareSite}
+              aria-label="Compartilhar site"
+              className="min-h-[36px] min-w-[36px] px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#182945] hover:bg-[#24395c] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5 text-[#14BE61] shrink-0" />
+              <span className="hidden sm:inline">Compartilhar</span>
+            </button>
+
             {!isInstalled ? (
               <button
                 type="button"
                 onClick={handleHeaderInstall}
-                className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#14BE61] hover:bg-[#19d16c] text-[#0C142A] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                className="min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#14BE61] hover:bg-[#19d16c] text-[#0C142A] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5 shrink-0" />
-                Instalar App
+                <span>Instalar</span>
+                <span className="hidden sm:inline">App</span>
               </button>
             ) : (
               <button
@@ -271,80 +368,103 @@ export default function App() {
           </div>
         </section>
 
-        {/* Championship selector + Search bar */}
-        <section className="space-y-3 mb-5">
-          {data.championships.length > 0 && (
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
-              {data.championships.map((camp) => {
-                const active = selectedChampionship === camp.id;
-                return (
-                  <button
-                    key={camp.id}
-                    type="button"
-                    onClick={() => setSelectedChampionship(camp.id)}
-                    className={`min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-[#0C142A] text-white shadow-xs'
-                        : 'bg-white text-[#182945] border border-slate-200/90 hover:border-[#14BE61]/60 hover:text-[#0C142A]'
-                    }`}
-                  >
-                    {camp.name}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => setSelectedChampionship('todos')}
-                className={`min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                  selectedChampionship === 'todos'
-                    ? 'bg-[#0C142A] text-white shadow-xs'
-                    : 'bg-white text-[#182945] border border-slate-200/90 hover:border-[#14BE61]/60 hover:text-[#0C142A]'
-                }`}
-              >
-                Todos
-              </button>
-            </div>
-          )}
-
-          <div className="flex flex-col sm:flex-row gap-3">
-            <div className="relative flex-1">
-              <Search className="w-4 h-4 text-[#505E70] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar jogador, time, cidade ou campo..."
-                aria-label="Buscar jogador ou time"
-                className="w-full min-h-[44px] pl-10 pr-10 rounded-xl bg-white border border-slate-200/90 text-sm text-[#0C142A] placeholder:text-[#505E70]/70 focus:outline-none focus:ring-2 focus:ring-[#14BE61] focus:border-[#14BE61]"
-              />
-              {searchQuery && (
+        {/* Championship selector + Search bar (hidden on Cadastre-se) */}
+        {activeTab !== 'cadastro' && (
+          <section className="space-y-3 mb-5">
+            {data.championships.length > 0 && (
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                {data.championships.map((camp) => {
+                  const active = selectedChampionship === camp.id;
+                  return (
+                    <button
+                      key={camp.id}
+                      type="button"
+                      onClick={() => setSelectedChampionship(camp.id)}
+                      className={`min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#0C142A] text-white shadow-xs'
+                          : 'bg-white text-[#182945] border border-slate-200/90 hover:border-[#14BE61]/60 hover:text-[#0C142A]'
+                      }`}
+                    >
+                      {camp.name}
+                    </button>
+                  );
+                })}
                 <button
                   type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
-                  aria-label="Limpar busca"
+                  onClick={() => setSelectedChampionship('todos')}
+                  className={`min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    selectedChampionship === 'todos'
+                      ? 'bg-[#0C142A] text-white shadow-xs'
+                      : 'bg-white text-[#182945] border border-slate-200/90 hover:border-[#14BE61]/60 hover:text-[#0C142A]'
+                  }`}
                 >
-                  <X className="w-4 h-4" />
+                  Todos
+                </button>
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row gap-3">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-[#505E70] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar jogador, time, cidade ou campo..."
+                  aria-label="Buscar jogador ou time"
+                  className="w-full min-h-[44px] pl-10 pr-10 rounded-xl bg-white border border-slate-200/90 text-sm text-[#0C142A] placeholder:text-[#505E70]/70 focus:outline-none focus:ring-2 focus:ring-[#14BE61] focus:border-[#14BE61]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
+                    aria-label="Limpar busca"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex gap-2 shrink-0 sm:hidden">
+                <button
+                  type="button"
+                  onClick={handleShareSite}
+                  className="flex-1 min-h-[42px] px-3 rounded-xl bg-white border border-slate-200/90 text-xs font-semibold text-[#0C142A] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5 text-[#0B8040]" />
+                  Compartilhar
+                </button>
+                {data.dataSource === 'sheets' && (
+                  <button
+                    type="button"
+                    onClick={handleRefresh}
+                    className="flex-1 min-h-[42px] px-3 rounded-xl bg-white border border-slate-200/90 text-xs font-semibold text-[#0C142A] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                    Atualizar
+                  </button>
+                )}
+              </div>
+
+              {data.dataSource === 'sheets' && (
+                <button
+                  type="button"
+                  onClick={handleRefresh}
+                  className="hidden sm:inline-flex min-h-[44px] px-4 rounded-xl bg-white border border-slate-200/90 text-xs font-semibold text-[#0C142A] hover:bg-slate-50 items-center justify-center gap-2 shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                  Atualizar planilha
                 </button>
               )}
             </div>
+          </section>
+        )}
 
-            {data.dataSource === 'sheets' && (
-              <button
-                type="button"
-                onClick={handleRefresh}
-                className="min-h-[44px] px-4 rounded-xl bg-white border border-slate-200/90 text-xs font-semibold text-[#0C142A] hover:bg-slate-50 inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-                Atualizar planilha
-              </button>
-            )}
-          </div>
-        </section>
-
-        {/* Discreet install banner */}
+        {/* Discreet install banner on mobile */}
         <div className="mb-5 sm:hidden">
-          <PWAInstallBanner onOpenModal={() => setShowInstallModal(true)} />
+          <PWAInstallBanner onOpenModal={handleHeaderInstall} />
         </div>
 
         {/* Loading / Unconfigured / Error states */}
@@ -367,30 +487,12 @@ export default function App() {
               Conecte sua Planilha do Google
             </h2>
             <p className="text-sm text-[#505E70] mt-2 leading-relaxed">
-              Todos os dados fictícios foram removidos. Para exibir os campeonatos reais, adicione os 4 links públicos em formato CSV no arquivo{' '}
+              Configure o ID da planilha no arquivo{' '}
               <code className="font-mono text-xs bg-slate-100 text-[#0C142A] px-1.5 py-0.5 rounded">
                 src/config/sheets.ts
               </code>
               .
             </p>
-            <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-left max-w-lg mx-auto">
-              {[
-                {num: '1', label: 'Aba Campeonatos', key: 'campeonatos'},
-                {num: '2', label: 'Aba Times (com url_escudo)', key: 'times'},
-                {num: '3', label: 'Aba Jogos (status Finalizado)', key: 'jogos'},
-                {num: '4', label: 'Aba Estatísticas', key: 'estatisticas'},
-              ].map((item) => (
-                <div
-                  key={item.key}
-                  className="rounded-xl bg-[#EFF3F7] px-3.5 py-2.5 text-xs text-[#182945]"
-                >
-                  <span className="font-mono font-semibold text-[#0B8040] mr-1.5">
-                    {item.num}.
-                  </span>
-                  <span className="font-semibold">{item.label}</span>
-                </div>
-              ))}
-            </div>
           </div>
         ) : data.dataSource === 'error' ? (
           <div className="bg-white rounded-2xl border border-red-200 p-8 text-center max-w-xl mx-auto">
@@ -399,7 +501,7 @@ export default function App() {
               Não foi possível ler a planilha
             </h2>
             <p className="text-sm text-[#505E70] mt-1.5">
-              {data.errorMessage || 'Verifique se as 4 abas estão publicadas na Web como CSV público.'}
+              {data.errorMessage || 'Verifique se as abas estão compartilhadas publicamente.'}
             </p>
             <button
               type="button"
@@ -412,7 +514,6 @@ export default function App() {
           </div>
         ) : (
           <>
-            {/* Active tab view */}
             {activeTab === 'jogos' && (
               <MatchesTab
                 matches={data.matches}
@@ -469,20 +570,41 @@ export default function App() {
                 onSelectTeam={setSelectedTeamId}
               />
             )}
+
+            {activeTab === 'cadastro' && (
+              <RegisterTab
+                teams={data.teams}
+                isInstalled={isInstalled}
+                onInstallApp={handleHeaderInstall}
+                onShareSite={handleShareSite}
+              />
+            )}
           </>
         )}
 
-        {/* Sponsors showcase & broadcast/partnership callouts */}
+        {/* Sponsors showcase, broadcast callouts & discreet Admin access */}
         <SponsorsFooter
           sponsors={data.sponsors}
           contactCallouts={data.contactCallouts}
           selectedChampionship={selectedChampionship}
           dataSource={data.dataSource}
+          onOpenAdmin={navigateToAdmin}
         />
       </main>
 
       {/* Fixed Bottom Navigation for Mobile */}
       <BottomNav activeTab={activeTab} onChangeTab={handleChangeTab} />
+
+      {/* Share toast notification */}
+      {shareToast && (
+        <div
+          role="status"
+          className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 bg-[#0C142A] text-white px-4 py-2.5 rounded-xl shadow-lg border border-[#14BE61]/40 text-xs sm:text-sm font-semibold flex items-center gap-2 whitespace-nowrap animate-fade-fast"
+        >
+          <Check className="w-4 h-4 text-[#14BE61] shrink-0" />
+          <span>{shareToast}</span>
+        </div>
+      )}
 
       {/* Modals & Offline Toast */}
       <MatchDetailModal

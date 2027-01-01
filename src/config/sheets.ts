@@ -35,6 +35,8 @@ export const GOOGLE_SHEET_TABS = {
     ' Contatos_Transmissao',
     'Contatos_Transmissao ',
   ],
+  metricas: ['Metricas', 'Métricas', ' Metricas', 'Metricas '],
+  usuarios: ['Usuarios', 'Usuários', ' Usuarios', 'Usuarios '],
 } as const;
 
 export function buildSheetCsvUrl(sheetName: string): string {
@@ -44,6 +46,89 @@ export function buildSheetCsvUrl(sheetName: string): string {
 export const SHEET_SYNC_CONFIG = {
   timeoutMs: 12000,
 };
+
+/**
+ * URL do Web App do Google Apps Script para gravar novos cadastros na planilha.
+ * Configure via variável de ambiente VITE_GOOGLE_APPS_SCRIPT_URL ou cole aqui a URL
+ * completa no formato https://script.google.com/macros/s/<ID>/exec.
+ */
+export const GOOGLE_APPS_SCRIPT_WEBAPP_URL = (
+  import.meta.env.VITE_GOOGLE_APPS_SCRIPT_URL ?? ''
+).trim();
+
+export interface SheetRegistrationPayload {
+  name: string;
+  email: string;
+  phone: string;
+  favoriteTeam: string;
+  profile: string;
+}
+
+function isValidAppsScriptUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    return (
+      parsed.hostname === 'script.google.com' &&
+      parsed.pathname.startsWith('/macros/s/') &&
+      parsed.pathname.endsWith('/exec')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function submitRegistrationToAppsScript(
+  payload: SheetRegistrationPayload
+): Promise<boolean> {
+  if (!isValidAppsScriptUrl(GOOGLE_APPS_SCRIPT_WEBAPP_URL)) {
+    return false;
+  }
+
+  await fetch(GOOGLE_APPS_SCRIPT_WEBAPP_URL, {
+    method: 'POST',
+    mode: 'no-cors',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      acao: 'cadastrar',
+      nome: payload.name.trim(),
+      email: payload.email.trim().toLowerCase(),
+      telefone: payload.phone.trim(),
+      time_coracao: payload.favoriteTeam.trim(),
+      perfil: payload.profile,
+    }),
+  });
+
+  return true;
+}
+
+export async function sendMetricToAppsScript(
+  tipo: 'acessos' | 'downloads_app'
+): Promise<boolean> {
+  if (!isValidAppsScriptUrl(GOOGLE_APPS_SCRIPT_WEBAPP_URL)) {
+    return false;
+  }
+
+  try {
+    await fetch(GOOGLE_APPS_SCRIPT_WEBAPP_URL, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8',
+      },
+      body: JSON.stringify({
+        acao: 'metrica',
+        tipo,
+      }),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function normalizeKey(raw: string): string {
   return raw
@@ -802,3 +887,93 @@ export async function loadLeagueData(): Promise<LeagueData> {
     return getEmptyLeagueData('error', msg);
   }
 }
+
+export interface SheetAdminStats {
+  acessos: number;
+  downloadsApp: number;
+  totalUsuarios: number;
+  torcedores: number;
+  jogadores: number;
+  dirigentes: number;
+  hasMetricasTab: boolean;
+  hasUsuariosTab: boolean;
+  loadedAt: string;
+}
+
+/**
+ * Lê exclusivamente os números agregados das abas Metricas e Usuarios
+ * para exibição no Painel Administrativo logado (sem expor PII).
+ */
+export async function fetchSheetAdminStats(): Promise<SheetAdminStats> {
+  let acessos = 0;
+  let downloadsApp = 0;
+  let hasMetricasTab = false;
+  let hasUsuariosTab = false;
+  let totalUsuarios = 0;
+  let torcedores = 0;
+  let jogadores = 0;
+  let dirigentes = 0;
+
+  const [metricRows, userRows] = await Promise.all([
+    fetchSheetRows(GOOGLE_SHEET_TABS.metricas)
+      .then((rows) => {
+        hasMetricasTab = true;
+        return rows;
+      })
+      .catch(() => [] as Record<string, string>[]),
+    fetchSheetRows(GOOGLE_SHEET_TABS.usuarios)
+      .then((rows) => {
+        hasUsuariosTab = true;
+        return rows;
+      })
+      .catch(() => [] as Record<string, string>[]),
+  ]);
+
+  for (const r of metricRows) {
+    const tipoRaw = (cell(r, 'tipo') || cell(r, 'metrica') || cell(r, 'nome'))
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    const qtd = toNum(cell(r, 'quantidade') || cell(r, 'valor') || cell(r, 'total'), 0);
+    if (!tipoRaw) continue;
+    if (tipoRaw.includes('acesso') || tipoRaw.includes('visita')) {
+      acessos += qtd;
+    } else if (
+      tipoRaw.includes('download') ||
+      tipoRaw.includes('instal') ||
+      tipoRaw.includes('app')
+    ) {
+      downloadsApp += qtd;
+    }
+  }
+
+  for (const r of userRows) {
+    const hasContent =
+      Boolean(cell(r, 'nome')) ||
+      Boolean(cell(r, 'email')) ||
+      Boolean(cell(r, 'telefone')) ||
+      Boolean(cell(r, 'time_coracao'));
+    if (!hasContent) continue;
+    totalUsuarios += 1;
+    const roleRaw = (cell(r, 'funcao') || cell(r, 'perfil'))
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    if (roleRaw.includes('dirigente')) dirigentes += 1;
+    else if (roleRaw.includes('jogador') || roleRaw.includes('atleta')) jogadores += 1;
+    else torcedores += 1;
+  }
+
+  return {
+    acessos,
+    downloadsApp,
+    totalUsuarios,
+    torcedores,
+    jogadores,
+    dirigentes,
+    hasMetricasTab,
+    hasUsuariosTab,
+    loadedAt: new Date().toISOString(),
+  };
+}
+

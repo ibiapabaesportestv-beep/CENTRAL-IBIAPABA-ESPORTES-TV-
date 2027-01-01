@@ -1,0 +1,122 @@
+{
+  "entities": {
+    "SiteMetrics": {
+      "title": "SiteMetrics",
+      "description": "Contadores agregados não pessoais de acessos ao portal e instalações do aplicativo PWA.",
+      "type": "object",
+      "properties": {
+        "siteVisits": {
+          "type": "integer",
+          "description": "Total de acessos registrados no site."
+        },
+        "appInstalls": {
+          "type": "integer",
+          "description": "Total de cliques ou instalações confirmadas do aplicativo PWA."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Carimbo de data/hora do servidor da última atualização."
+        }
+      },
+      "required": ["siteVisits", "appInstalls", "updatedAt"]
+    },
+    "Registration": {
+      "title": "Registration",
+      "description": "Cadastro de torcedores, jogadores e dirigentes enviado pela página Cadastre-se (contém PII restrita a administradores).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Nome completo do cadastrado."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+          "description": "E-mail válido do cadastrado."
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 25,
+          "pattern": "^[0-9+()\\-\\s]+$",
+          "description": "Telefone/WhatsApp do cadastrado."
+        },
+        "favoriteTeam": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nome do time do coração selecionado da aba Times."
+        },
+        "profile": {
+          "type": "string",
+          "enum": ["Torcedor", "Jogador", "Dirigente"],
+          "description": "Perfil escolhido no cadastro."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data e hora do servidor no momento do cadastro."
+        }
+      },
+      "required": ["name", "email", "phone", "favoriteTeam", "profile", "createdAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Administrador autorizado a acessar o painel administrativo em tempo real.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$",
+          "description": "E-mail Google verificado do administrador."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Nome de exibição do administrador."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["administrador", "editor"],
+          "description": "Nível de permissão do administrador."
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "E-mail ou UID de quem adicionou o administrador."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Data e hora do servidor de criação do registro."
+        }
+      },
+      "required": ["email", "name", "role", "addedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/metrics/site": {
+      "schema": {"$ref": "#/entities/SiteMetrics"},
+      "description": "Documento único contendo contadores agregados públicos (sem PII) de acessos e instalações."
+    },
+    "/registrations/{registrationId}": {
+      "schema": {"$ref": "#/entities/Registration"},
+      "description": "Cadastros públicos enviados pelo formulário Cadastre-se. Leitura/listagem/exclusão restritas a administradores."
+    },
+    "/admins/{adminId}": {
+      "schema": {"$ref": "#/entities/AdminUser"},
+      "description": "Lista de administradores permitidos gerenciada pelo painel /admin."
+    }
+  }
+}
