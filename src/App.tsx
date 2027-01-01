@@ -1,8 +1,10 @@
 import {useCallback, useEffect, useMemo, useState} from 'react';
+import {onAuthStateChanged} from 'firebase/auth';
 import {AlertCircle, Check, Download, RefreshCw, Search, Share2, Table2, X} from 'lucide-react';
 import {AdminPage} from './components/AdminPage';
 import {BottomNav, NAV_ITEMS} from './components/BottomNav';
 import {DisciplineTab} from './components/DisciplineTab';
+import {GalleryTab} from './components/GalleryTab';
 import {HighlightsTab} from './components/HighlightsTab';
 import {MatchDetailModal} from './components/MatchDetailModal';
 import {MatchesTab} from './components/MatchesTab';
@@ -14,7 +16,12 @@ import {TeamsTab} from './components/TeamsTab';
 import {getEmptyLeagueData, hasConfiguredSheets, loadLeagueData} from './config/sheets';
 import {PITCH_BANNER_URL} from './data/mockData';
 import {usePWAInstall} from './hooks/usePWAInstall';
-import {trackAppInstall, trackSiteVisitOncePerSession} from './services/analytics';
+import {auth} from './lib/firebase';
+import {
+  checkIsAllowedGoogleAdmin,
+  trackAppInstall,
+  trackSiteVisitOncePerSession,
+} from './services/analytics';
 import type {ChampionshipFilter, LeagueData, Match, TabId} from './types';
 
 function isAdminPath(): boolean {
@@ -34,8 +41,20 @@ export default function App() {
   const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
   const [showInstallModal, setShowInstallModal] = useState(false);
   const [shareToast, setShareToast] = useState<string | null>(null);
+  const [isAdminUser, setIsAdminUser] = useState(false);
 
   const {isInstalled, isInstallable, install} = usePWAInstall();
+
+  // Keep admin flag synced with verified Firebase Google Admin session
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      if (user && user.email && user.emailVerified) {
+        const allowed = await checkIsAllowedGoogleAdmin(user.email);
+        if (allowed) setIsAdminUser(true);
+      }
+    });
+    return unsub;
+  }, []);
 
   // Sync /admin SPA route with browser history
   useEffect(() => {
@@ -210,7 +229,13 @@ export default function App() {
   };
 
   if (showAdmin) {
-    return <AdminPage leagueData={data} onBackToPortal={navigateToPortal} />;
+    return (
+      <AdminPage
+        leagueData={data}
+        onBackToPortal={navigateToPortal}
+        onAdminStatusChange={setIsAdminUser}
+      />
+    );
   }
 
   const bannerSrc = activeChamp?.bannerImage || PITCH_BANNER_URL;
@@ -244,7 +269,7 @@ export default function App() {
           {/* Desktop horizontal nav */}
           <nav
             aria-label="Navegação principal"
-            className="hidden lg:flex items-center gap-5 h-full"
+            className="hidden lg:flex items-center gap-4 xl:gap-5 h-full"
           >
             {NAV_ITEMS.map(({id, label}) => {
               const active = activeTab === id;
@@ -368,8 +393,8 @@ export default function App() {
           </div>
         </section>
 
-        {/* Championship selector + Search bar (hidden on Cadastre-se) */}
-        {activeTab !== 'cadastro' && (
+        {/* Championship selector + Search bar (hidden on Cadastre-se and Galeria) */}
+        {activeTab !== 'cadastro' && activeTab !== 'galeria' && (
           <section className="space-y-3 mb-5">
             {data.championships.length > 0 && (
               <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
@@ -455,7 +480,7 @@ export default function App() {
                   className="hidden sm:inline-flex min-h-[44px] px-4 rounded-xl bg-white border border-slate-200/90 text-xs font-semibold text-[#0C142A] hover:bg-slate-50 items-center justify-center gap-2 shrink-0 cursor-pointer"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-                  Atualizar planilha
+                  Atualizar dados
                 </button>
               )}
             </div>
@@ -472,7 +497,7 @@ export default function App() {
           <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center">
             <RefreshCw className="w-7 h-7 text-[#0B8040] animate-spin mx-auto mb-3" />
             <p className="text-sm font-semibold text-[#0C142A]">
-              Carregando dados da planilha do Google...
+              Carregando dados oficiais em tempo real...
             </p>
             <p className="text-xs text-[#505E70] mt-1">
               Buscando campeonatos, times, jogos e estatísticas atualizadas.
@@ -484,24 +509,20 @@ export default function App() {
               <Table2 className="w-6 h-6" />
             </div>
             <h2 className="font-display text-2xl font-bold text-[#0C142A]">
-              Conecte sua Planilha do Google
+              Portal em atualização
             </h2>
             <p className="text-sm text-[#505E70] mt-2 leading-relaxed">
-              Configure o ID da planilha no arquivo{' '}
-              <code className="font-mono text-xs bg-slate-100 text-[#0C142A] px-1.5 py-0.5 rounded">
-                src/config/sheets.ts
-              </code>
-              .
+              Os dados oficiais dos campeonatos estão sendo preparados. Volte em instantes.
             </p>
           </div>
         ) : data.dataSource === 'error' ? (
           <div className="bg-white rounded-2xl border border-red-200 p-8 text-center max-w-xl mx-auto">
             <AlertCircle className="w-8 h-8 text-red-600 mx-auto mb-2.5" />
             <h2 className="font-display text-2xl font-bold text-[#0C142A]">
-              Não foi possível ler a planilha
+              Não foi possível atualizar os dados
             </h2>
             <p className="text-sm text-[#505E70] mt-1.5">
-              {data.errorMessage || 'Verifique se as abas estão compartilhadas publicamente.'}
+              {data.errorMessage || 'Verifique sua conexão e tente novamente em instantes.'}
             </p>
             <button
               type="button"
@@ -571,6 +592,15 @@ export default function App() {
               />
             )}
 
+            {activeTab === 'galeria' && (
+              <GalleryTab
+                photos={data.gallery}
+                isAdmin={isAdminUser}
+                isRefreshing={isRefreshing}
+                onRefresh={handleRefresh}
+              />
+            )}
+
             {activeTab === 'cadastro' && (
               <RegisterTab
                 teams={data.teams}
@@ -588,6 +618,7 @@ export default function App() {
           contactCallouts={data.contactCallouts}
           selectedChampionship={selectedChampionship}
           dataSource={data.dataSource}
+          lastUpdated={data.lastUpdated}
           onOpenAdmin={navigateToAdmin}
         />
       </main>

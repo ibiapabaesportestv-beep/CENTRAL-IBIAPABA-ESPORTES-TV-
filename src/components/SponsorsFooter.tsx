@@ -16,7 +16,20 @@ interface SponsorsFooterProps {
   contactCallouts: ContactCallout[];
   selectedChampionship: string;
   dataSource: DataSourceStatus;
+  lastUpdated?: string;
   onOpenAdmin?: () => void;
+}
+
+function formatPortalTimestamp(iso?: string): string {
+  const date = iso ? new Date(iso) : new Date();
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const day = pad(date.getDate());
+  const month = pad(date.getMonth() + 1);
+  const year = date.getFullYear();
+  const hours = pad(date.getHours());
+  const minutes = pad(date.getMinutes());
+  return `${day}/${month}/${year} às ${hours}:${minutes}`;
 }
 
 const RESERVED_SLOTS = [1, 2, 3, 4];
@@ -82,6 +95,7 @@ export function SponsorsFooter({
   contactCallouts,
   selectedChampionship,
   dataSource,
+  lastUpdated,
   onOpenAdmin,
 }: SponsorsFooterProps) {
   const activeSponsors = useMemo(() => {
@@ -373,13 +387,24 @@ export function SponsorsFooter({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-4 text-xs text-slate-500 border-t border-slate-200/70">
         <span>Central Ibiapaba Esportes TV · Futebol amador e regional</span>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <span>
-            {dataSource === 'sheets'
-              ? 'Dados sincronizados ao vivo via Google Planilhas'
-              : dataSource === 'error'
-                ? 'Erro ao sincronizar com o Google Planilhas'
-                : 'Aguardando configuração do Google Planilhas'}
-          </span>
+          {dataSource === 'sheets' ? (
+            <span className="inline-flex items-center gap-2 text-[#182945] font-medium">
+              <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#14BE61] opacity-75" />
+                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-[#14BE61]" />
+              </span>
+              <span>
+                Portal Oficial • Atualizado em tempo real
+                {formatPortalTimestamp(lastUpdated)
+                  ? ` • ${formatPortalTimestamp(lastUpdated)}`
+                  : ''}
+              </span>
+            </span>
+          ) : dataSource === 'error' ? (
+            <span>Atualização temporariamente indisponível</span>
+          ) : (
+            <span>Portal Oficial • Aguardando dados</span>
+          )}
           {onOpenAdmin && (
             <button
               type="button"

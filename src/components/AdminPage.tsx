@@ -49,6 +49,7 @@ import type {LeagueData} from '../types';
 interface AdminPageProps {
   leagueData: LeagueData;
   onBackToPortal: () => void;
+  onAdminStatusChange?: (isAdmin: boolean) => void;
 }
 
 interface ServerAdminSession {
@@ -67,6 +68,7 @@ const SHEET_QUICK_LINKS = [
   {label: 'Elencos', note: '1º e 2º Quadro'},
   {label: 'Patrocinadores', note: 'logos, Instagram, WhatsApp'},
   {label: 'Contatos_Transmissao', note: 'banners e parcerias'},
+  {label: 'Galeria', note: 'moderação de fotos (Aprovado)'},
   {label: 'Metricas', note: 'acessos e downloads_app'},
   {label: 'Usuarios', note: 'cadastros da planilha'},
   {label: 'Admins', note: 'acessos autorizados'},
@@ -93,7 +95,11 @@ function buildWhatsAppHref(phone: string, userName: string): string | undefined 
   return `https://wa.me/${full}?text=${text}`;
 }
 
-export function AdminPage({leagueData, onBackToPortal}: AdminPageProps) {
+export function AdminPage({
+  leagueData,
+  onBackToPortal,
+  onAdminStatusChange,
+}: AdminPageProps) {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [isGoogleAdmin, setIsGoogleAdmin] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
@@ -144,6 +150,13 @@ export function AdminPage({leagueData, onBackToPortal}: AdminPageProps) {
   }, []);
 
   const isAuthenticated = isGoogleAdmin || Boolean(serverSession);
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (isAuthenticated) {
+      onAdminStatusChange?.(true);
+    }
+  }, [authLoading, isAuthenticated, onAdminStatusChange]);
   const activeAdminEmail =
     (isGoogleAdmin ? firebaseUser?.email : serverSession?.email) ?? '';
   const activeAdminName =
@@ -310,6 +323,7 @@ export function AdminPage({leagueData, onBackToPortal}: AdminPageProps) {
       await signOut(auth).catch(() => {});
     }
     setIsGoogleAdmin(false);
+    onAdminStatusChange?.(false);
   };
 
   const handleAddAdmin = async (e: FormEvent) => {

@@ -3,6 +3,7 @@ import type {
   ContactCallout,
   DisciplineSheetRecord,
   DisciplineStatus,
+  GalleryPhoto,
   LeagueData,
   Match,
   Player,
@@ -37,6 +38,7 @@ export const GOOGLE_SHEET_TABS = {
   ],
   metricas: ['Metricas', 'Métricas', ' Metricas', 'Metricas '],
   usuarios: ['Usuarios', 'Usuários', ' Usuarios', 'Usuarios '],
+  galeria: ['Galeria', ' Galeria', 'Galeria '],
 } as const;
 
 export function buildSheetCsvUrl(sheetName: string): string {
@@ -128,6 +130,40 @@ export async function sendMetricToAppsScript(
   } catch {
     return false;
   }
+}
+
+export interface GalleryUploadPayload {
+  author: string;
+  profile: 'Admin' | 'Torcedor';
+  caption: string;
+  imageBase64: string;
+  fileType: string;
+}
+
+export async function sendGalleryPhotoToAppsScript(
+  payload: GalleryUploadPayload
+): Promise<{sent: boolean; reason?: 'unconfigured'}> {
+  if (!isValidAppsScriptUrl(GOOGLE_APPS_SCRIPT_WEBAPP_URL)) {
+    return {sent: false, reason: 'unconfigured'};
+  }
+
+  await fetch(GOOGLE_APPS_SCRIPT_WEBAPP_URL, {
+    method: 'POST',
+    mode: 'no-cors',
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      acao: 'enviar_foto',
+      autor: payload.author.trim(),
+      perfil: payload.profile,
+      legenda: payload.caption.trim(),
+      imagemBase64: payload.imageBase64,
+      tipoArquivo: payload.fileType,
+    }),
+  });
+
+  return {sent: true};
 }
 
 function normalizeKey(raw: string): string {
@@ -305,6 +341,31 @@ function normalizeCrestUrl(rawUrl: string): string | undefined {
   return safe;
 }
 
+/**
+ * Normaliza URLs de fotos da Galeria em alta resolução (incluindo links do Google Drive).
+ */
+function normalizeGalleryPhotoUrl(rawUrl: string): string | undefined {
+  const safe = isSafeHttpUrl(rawUrl);
+  if (!safe) return undefined;
+
+  const driveFileMatch = safe.match(/drive\.google\.com\/file\/d\/([^/]+)/i);
+  if (driveFileMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${driveFileMatch[1]}&sz=w1200`;
+  }
+
+  const driveOpenMatch = safe.match(/drive\.google\.com\/open\?id=([^&]+)/i);
+  if (driveOpenMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${driveOpenMatch[1]}&sz=w1200`;
+  }
+
+  const driveUcMatch = safe.match(/drive\.google\.com\/uc\?(?:.*&)?id=([^&]+)/i);
+  if (driveUcMatch?.[1]) {
+    return `https://drive.google.com/thumbnail?id=${driveUcMatch[1]}&sz=w1200`;
+  }
+
+  return safe;
+}
+
 async function fetchSheetRowsSingle(sheetName: string): Promise<Record<string, string>[]> {
   const url = buildSheetCsvUrl(sheetName);
   const controller = new AbortController();
@@ -320,7 +381,7 @@ async function fetchSheetRowsSingle(sheetName: string): Promise<Record<string, s
     const csv = await response.text();
     if (/^\s*<!doctype|^\s*<html/i.test(csv)) {
       throw new Error(
-        `A aba "${sheetName.trim()}" retornou HTML em vez de CSV. Verifique se a planilha está compartilhada como "Qualquer pessoa com o link pode ver".`
+        'Não foi possível sincronizar os dados do portal no momento. Tente novamente em instantes.'
       );
     }
     return parseCSV(csv);
@@ -811,6 +872,42 @@ function mapContactCallouts(rows: Record<string, string>[]): ContactCallout[] {
     .filter((c): c is ContactCallout => c !== null);
 }
 
+/**
+ * 8. Aba Galeria
+ * Colunas: Data, Autor, Perfil, Legenda, url_foto, Status
+ * Exibição pública apenas onde Status for exatamente "Aprovado".
+ */
+function mapGallery(rows: Record<string, string>[]): GalleryPhoto[] {
+  const items = rows
+    .map((r, idx): GalleryPhoto | null => {
+      const status = cell(r, 'status');
+      if (status.trim().toLowerCase() !== 'aprovado') return null;
+
+      const photoUrl = normalizeGalleryPhotoUrl(cell(r, 'url_foto') || cell(r, 'foto'));
+      if (!photoUrl) return null;
+
+      const author = cell(r, 'autor') || cell(r, 'nome') || 'Torcedor';
+      const profileRaw = cell(r, 'perfil').trim().toLowerCase();
+      const profile: 'Admin' | 'Torcedor' =
+        profileRaw === 'admin' || profileRaw === 'administrador' ? 'Admin' : 'Torcedor';
+      const caption = cell(r, 'legenda') || cell(r, 'descricao');
+      const date = cell(r, 'data') || cell(r, 'data_envio');
+
+      return {
+        id: `gal-${idx + 1}-${slugify(author) || 'foto'}`,
+        date,
+        author,
+        profile,
+        caption,
+        photoUrl,
+        status,
+      };
+    })
+    .filter((item): item is GalleryPhoto => item !== null);
+
+  return items.reverse();
+}
+
 export function getEmptyLeagueData(
   status: LeagueData['dataSource'] = 'unconfigured',
   errorMessage?: string
@@ -824,6 +921,7 @@ export function getEmptyLeagueData(
     matches: [],
     sponsors: [],
     contactCallouts: [],
+    gallery: [],
     dataSource: status,
     errorMessage,
     lastUpdated: new Date().toISOString(),
@@ -845,6 +943,7 @@ export async function loadLeagueData(): Promise<LeagueData> {
       disciplineRows,
       sponsorRows,
       contactRows,
+      galleryRows,
     ] = await Promise.all([
       fetchSheetRows(GOOGLE_SHEET_TABS.campeonatos),
       fetchSheetRows(GOOGLE_SHEET_TABS.times),
@@ -854,6 +953,7 @@ export async function loadLeagueData(): Promise<LeagueData> {
       fetchSheetRows(GOOGLE_SHEET_TABS.disciplina).catch(() => [] as Record<string, string>[]),
       fetchSheetRows(GOOGLE_SHEET_TABS.patrocinadores).catch(() => [] as Record<string, string>[]),
       fetchSheetRows(GOOGLE_SHEET_TABS.contatosTransmissao).catch(() => [] as Record<string, string>[]),
+      fetchSheetRows(GOOGLE_SHEET_TABS.galeria).catch(() => [] as Record<string, string>[]),
     ]);
 
     const championships = mapChampionships(campRows);
@@ -866,6 +966,7 @@ export async function loadLeagueData(): Promise<LeagueData> {
       sheetDiscipline.length > 0 ? sheetDiscipline : deriveDisciplineFromStats(players);
     const sponsors = mapSponsors(sponsorRows);
     const contactCallouts = mapContactCallouts(contactRows);
+    const gallery = mapGallery(galleryRows);
 
     return {
       championships,
@@ -876,6 +977,7 @@ export async function loadLeagueData(): Promise<LeagueData> {
       matches,
       sponsors,
       contactCallouts,
+      gallery,
       dataSource: 'sheets',
       lastUpdated: new Date().toISOString(),
     };
@@ -883,7 +985,7 @@ export async function loadLeagueData(): Promise<LeagueData> {
     const msg =
       err instanceof Error
         ? err.message
-        : 'Não foi possível carregar os dados da planilha do Google.';
+        : 'Não foi possível carregar os dados do portal no momento.';
     return getEmptyLeagueData('error', msg);
   }
 }

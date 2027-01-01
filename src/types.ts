@@ -1,4 +1,4 @@
-export type TabId = 'jogos' | 'classificacao' | 'destaques' | 'cartoes' | 'times' | 'cadastro';
+export type TabId = 'jogos' | 'classificacao' | 'destaques' | 'cartoes' | 'times' | 'galeria' | 'cadastro';
 
 export type HighlightSubTab = 'artilharia' | 'goleiros' | 'craques';
 
@@ -196,6 +196,16 @@ export interface ContactCallout {
   active: boolean;
 }
 
+export interface GalleryPhoto {
+  id: string;
+  date: string;
+  author: string;
+  profile: 'Admin' | 'Torcedor';
+  caption: string;
+  photoUrl: string;
+  status: string;
+}
+
 export type DataSourceStatus = 'sheets' | 'unconfigured' | 'error';
 
 export interface LeagueData {
@@ -207,6 +217,7 @@ export interface LeagueData {
   matches: Match[];
   sponsors: Sponsor[];
   contactCallouts: ContactCallout[];
+  gallery: GalleryPhoto[];
   manualStandings?: StandingOverride[];
   dataSource: DataSourceStatus;
   errorMessage?: string;
